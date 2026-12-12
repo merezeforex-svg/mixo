@@ -1,5 +1,5 @@
 // ============ MIXO frontend (camera, delete posts and comments) ============
-const MAX_SECONDS = 30; // longest video allowed while testing on free storage
+const MAX_SECONDS = 180; // longest video: 3 minutes
 const MAX_MB = 50;      // Supabase free plan file size limit
 
 // ---------- Supabase connection (these two values are safe to keep in the app) ----------
@@ -31,13 +31,28 @@ window.addEventListener("load", async () => {
     try { session = (await sb.auth.getSession()).data.session; } catch (e) {}
     if (session) await loadMe(session.user);
   }
+  const t0 = Date.now();
+  if (session) enterApp(); else $("#auth").classList.remove("hidden");   // built behind the splash
+  if (session) await firstMediaReady(5000);                              // first clips load while the logo shows
   setTimeout(() => {
-    if (session) enterApp(); else $("#auth").classList.remove("hidden");
     const s = $("#splash");
     s.classList.add("hide");
     setTimeout(() => s.remove(), 800);
-  }, 2200);
+  }, Math.max(0, 2200 - (Date.now() - t0)));
 });
+function firstMediaReady(maxMs) {
+  return new Promise((res) => {
+    const t0 = Date.now();
+    const tick = () => {
+      const feed = $("#feed"), clip = feed && feed.querySelector(".clip");
+      const v = clip && clip.querySelector("video.vid"), im = clip && clip.querySelector("img.pimg");
+      const ok = (v && v.readyState >= 3) || (im && im.complete && im.naturalWidth) || (clip && !v && !im) || (feed && feed.children.length && !clip);
+      if (ok || Date.now() - t0 > maxMs) return res();
+      setTimeout(tick, 120);
+    };
+    tick();
+  });
+}
 
 // ---------- login / sign up / forgot ----------
 const say = (m) => ($("#authMsg").textContent = m);
@@ -77,6 +92,7 @@ const niceError = (m = "") =>
   : /already registered|already been registered/i.test(m) ? "That email already has an account. Try logging in."
   : /database error/i.test(m) ? "That username is taken. Try another."
   : /rate limit/i.test(m) ? "Too many tries. Wait a few minutes and try again."
+  : /\blink\b.*(column|schema)|(column|schema).*\blink\b/i.test(m) ? "Links aren't set up yet. Run the link SQL in Supabase first."
   : /banner_url/i.test(m) ? "Banner isn't set up yet. Run the banner SQL in Supabase first."
   : /relation .*does not exist|schema cache|could not find the table/i.test(m) ? "Posts aren't set up yet. Run the posts SQL in Supabase first."
   : /exceeded|too large|payload/i.test(m) ? "That video is too big. Keep it under 50 MB."
@@ -103,6 +119,7 @@ async function handleAuth(id, form) {
       const { data, error } = await sb.auth.signUp({ email, password: form.password.value, options: { data: { username } } });
       if (error) throw error;
       if (!data.session) { say("Check your email to confirm your account, then log in."); return; }
+      window.__signedUp = true;
       await loadMe(data.user);
       enterApp();
     } else {
@@ -135,6 +152,74 @@ async function loadMe(user) {
   } catch (e) {}
 }
 
+// banner: a still picture, or a short looping clip (a "live" banner)
+const isVidUrl = (u) => /\/videos\//.test(u || "") || /\.(mp4|webm|mov|m4v|3gp|mkv|avi)(\?|$)/i.test(u || "");
+const bannerIo = "IntersectionObserver" in window ? new IntersectionObserver((es) => es.forEach((en) => {
+  if (en.isIntersecting) en.target.play().catch(() => {}); else en.target.pause();
+})) : null;
+function paintBanner(imgEl, url) {
+  const box = imgEl.parentElement;
+  let v = box.querySelector("video.bvid");
+  if (url && isVidUrl(url)) {
+    if (!v) {
+      v = document.createElement("video");
+      v.className = "bimg bvid"; v.muted = true; v.loop = true; v.autoplay = true; v.playsInline = true; v.preload = "metadata";
+      v.setAttribute("playsinline", ""); v.setAttribute("webkit-playsinline", ""); v.setAttribute("disablepictureinpicture", "");
+      imgEl.after(v);
+      if (bannerIo) bannerIo.observe(v);
+    }
+    if (v.getAttribute("src") !== url) v.src = url;
+    v.classList.remove("hidden"); imgEl.classList.add("hidden"); box.classList.add("custom");
+    v.play().catch(() => {});
+  } else {
+    if (v) { v.pause(); v.classList.add("hidden"); }
+    if (url) { imgEl.src = url; imgEl.classList.remove("hidden"); box.classList.add("custom"); }
+    else { imgEl.classList.add("hidden"); box.classList.remove("custom"); }
+  }
+}
+async function uploadBannerClip(file) {
+  const dur = await new Promise((res, rej) => {
+    const v = document.createElement("video");
+    v.preload = "metadata";
+    v.onloadedmetadata = () => { URL.revokeObjectURL(v.src); res(v.duration); };
+    v.onerror = () => rej(new Error("Couldn't read that video."));
+    v.src = URL.createObjectURL(file);
+  });
+  if (dur > 8.5) throw new Error("Live banners can be up to 8 seconds. Trim it and try again.");
+  if (file.size > 6 * 1048576) throw new Error("That clip is over 6 MB. Pick a shorter one.");
+  const ext = ((file.name || "").split(".").pop() || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 5) || "mp4";
+  const path = MIXO.user.id + "/banner-" + Date.now() + "." + ext;
+  const old = (MIXO.profile || {}).banner_url;
+  const up = await sb.storage.from("videos").upload(path, file, { cacheControl: "31536000", contentType: /^video\//.test(file.type) ? file.type : "video/mp4" });
+  if (up.error) throw up.error;
+  const url = sb.storage.from("videos").getPublicUrl(path).data.publicUrl;
+  const res = await sb.from("profiles").update({ banner_url: url }).eq("id", MIXO.user.id).select().single();
+  if (res.error) throw res.error;
+  try { const m = old && old.match(/\/videos\/([^?]+)/); if (m) sb.storage.from("videos").remove([decodeURIComponent(m[1])]); } catch (e) {}
+  MIXO.profile = res.data;
+  fillProfile();
+  paintEdit();
+}
+
+function md(s) {
+  const inl = (t) => t.replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>").replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+  const lines = esc(String(s == null ? "" : s)).split("\n");
+  return lines.map((l, i) => {
+    const h = l.match(/^#{1,3}\s+(.+)/), b = l.match(/^\s*[-•]\s+(.+)/);
+    if (h) return `<span class="mdh">${inl(h[1])}</span>`;
+    if (b) return `<span class="mdl">${inl(b[1])}</span>`;
+    const nx = lines[i + 1];
+    return inl(l) + (nx !== undefined && !/^(#{1,3}\s|\s*[-•]\s)/.test(nx) ? "<br>" : "");
+  }).join("");
+}
+
+function paintLink(a, url) {
+  if (!a) return;
+  const ok = url && /^https?:\/\//i.test(url);
+  a.classList.toggle("hidden", !ok);
+  if (ok) { a.href = url; a.innerHTML = '<svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg><span>' + esc(url.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "").slice(0, 34)) + "</span>"; }
+}
+
 function paintAvatar(el, p, name) {
   if (p && p.avatar_url) el.innerHTML = `<img src="${p.avatar_url}" alt="">`;
   else el.textContent = (name || "M")[0].toUpperCase();
@@ -142,28 +227,31 @@ function paintAvatar(el, p, name) {
 
 // shows the pin for a country, or the custom Earth logo
 function setLoc(el, country, empty) {
-  const earth = country === "Earth";
+  const none = country === "Earth" || country === "None";
+  const row = el.parentElement;
+  if (row) row.style.display = none ? "none" : "";
+  if (none) return;
   el.textContent = country || empty;
   const ic = el.previousElementSibling;
   if (!ic) return;
-  ic.classList.toggle("earth", earth);
-  ic.firstElementChild.setAttribute("href", earth ? "#i-earth" : "#i-pin");
+  ic.classList.remove("earth");
+  ic.firstElementChild.setAttribute("href", "#i-pin");
 }
 
 function fillProfile() {
   const p = MIXO.profile || {};
   const name = p.display_name || p.username || "Your name";
   paintAvatar($("#pAvatar"), p, p.display_name || p.username);
+  paintStoryRings();
   $("#pName").textContent = name;
   if (typeof CX !== "undefined" && CX.premium) $("#pName").insertAdjacentHTML("beforeend", crownHTML("in"));
   $("#pUser").textContent = p.username ? "@" + p.username : "@username";
-  $("#pBio").textContent = p.bio || "Add a bio";
+  $("#pBio").innerHTML = p.bio ? md(p.bio) : "Add a bio"; trFresh($("#pBio"));
   $("#pBio").classList.toggle("hint", !p.bio);
   setLoc($("#pCountry"), p.country, MIXO.user ? "Detecting your country..." : "Add your location");
   $("#pCountry").classList.toggle("hint", !p.country);
-  const bi = $("#pBannerImg");
-  if (p.banner_url) { bi.src = p.banner_url; bi.classList.remove("hidden"); $("#pBanner").classList.add("custom"); }
-  else { bi.classList.add("hidden"); $("#pBanner").classList.remove("custom"); }
+  paintBanner($("#pBannerImg"), p.banner_url);
+  paintLink($("#pLink"), p.link);
   if (typeof cxPaintMe === "function" && typeof CX !== "undefined") cxPaintMe();
 }
 
@@ -180,7 +268,7 @@ $("#previewBtn").onclick = enterApp;
 
 $("#logoutBtn").onclick = async () => {
   $("#setSheet").classList.add("hidden");
-  if (sb) await sb.auth.signOut();
+  if (sb) { try { sb.rpc("log_account", { p_event: "Logged out" }); logLocal("Logged out", true); } catch (e) {} await sb.auth.signOut(); }
   pauseAll();
   stopInbox();
   $("#feed").innerHTML = "";
@@ -202,8 +290,8 @@ function go(page) {
   $$(".page").forEach((p) => p.classList.toggle("on", p.id === page));
   $$("#nav [data-page]").forEach((b) => b.classList.toggle("on", b.dataset.page === page));
   if (page === "home") { if (MIXO.current) MIXO.current.play().catch(() => {}); loadStories(); }
-  else pauseAll();
-  if (page === "profile") loadMyPosts();
+  else { pauseAll(); killMedia("#lvRoom,#callUI"); }
+  if (page === "profile") { loadMyPosts(); loadStories(); }
   if (page === "explore") loadExplore();
   if (page === "inbox") { refreshInbox(); refreshActivity(); }
   if (page === "connect") connectEnter(); else connectLeave();
@@ -226,9 +314,24 @@ $("#sheet").onclick = (e) => {
     $("#sheet").classList.add("hidden");
     if (opt.dataset.kind === "video") openCamera();
     else if (opt.dataset.kind === "photo") openPhoto();
-    else if (opt.dataset.kind === "story") $("#stFile").click();
+    else if (opt.dataset.kind === "story") { stPend = null; $("#stFile").click(); }
     else openTopic();
   }
+};
+
+// ONE rule for every video / sound in the app (Agora audio does not go through this)
+function liveOpen() { return ["lvHub", "lvSetup", "lvRoom"].some((i) => { const e = document.getElementById(i); return e && !e.classList.contains("hidden"); }); }
+function mediaAllowed(el) {
+  if (el && el.srcObject) return true;   // camera, call and live streams
+  if (document.hidden || liveOpen()) return false;
+  if (el && el.closest && el.closest("#feed") && !document.getElementById("home").classList.contains("on")) return false;
+  return true;
+}
+const mediaPlay = HTMLMediaElement.prototype.play;
+HTMLMediaElement.prototype.play = function () {
+  if (mediaAllowed(this)) return mediaPlay.call(this);
+  try { this.pause(); } catch (e) {}
+  return Promise.reject(new DOMException("Blocked while live or away from Home", "NotAllowedError"));
 };
 
 // ---------- sound mixer: a video + a separate sound, each with its own volume ----------
@@ -245,6 +348,20 @@ function mxCtx() {
 }
 // the phone only lets audio start after a tap, so any tap wakes the mixer
 ["pointerdown", "touchend", "click", "keydown"].forEach((ev) => document.addEventListener(ev, () => mxCtx(), { capture: true, passive: true }));
+// sound is ON by default. If the phone blocks it before the first touch, the very first touch anywhere turns it on (no extra tap needed)
+MIXO.sound = true;
+let sndAt = 0;
+function sndUnlock() {
+  if (liveOpen()) return;
+  MIXO.sound = true;
+  let did = false;
+  document.querySelectorAll("video.vid, .stv-media video").forEach((x) => {
+    if (x.muted && !x.closest("#vcSheet.hidden")) { x.muted = false; did = true; const m = mxGet(x, false); if (m) m.kick(); }
+    if (x.paused && x === MIXO.current && $("#home").classList.contains("on") && !(x.closest(".clip") || document.body).classList.contains("paused")) x.play().catch(() => {});
+  });
+  if (did) sndAt = Date.now();
+}
+["pointerdown", "touchend", "click"].forEach((ev) => document.addEventListener(ev, sndUnlock, { capture: true, passive: true }));
 
 // the sound is downloaded once and played from memory, started at the video's own time (reliable on iPhone)
 const MXBUF = new Map();
@@ -266,11 +383,22 @@ function mxGet(vid, create = true) {
     try { const vs = c.createMediaElementSource(vid); m.vg = c.createGain(); vs.connect(m.vg); m.vg.connect(c.destination); } catch (e) { m.vg = null; }
     m.sg = c.createGain(); m.sg.connect(c.destination);
   }
-  const stop = () => { if (m.src) { try { m.src.stop(); } catch (e) {} try { m.src.disconnect(); } catch (e) {} m.src = null; } };
+  const fbStop = () => { if (m.aud) { try { m.aud.pause(); } catch (e) {} } };
+  const fbStart = () => {
+    if (!m.url || vid.paused) return;
+    if (!m.aud) { m.aud = new Audio(); m.aud.preload = "auto"; }
+    if (m.aud.getAttribute("src") !== m.url) m.aud.src = m.url;
+    try { m.aud.currentTime = vid.currentTime; } catch (e) {}
+    m.aud.volume = Math.min(1, Math.max(0, m.sv)); m.aud.muted = vid.muted;
+    m.aud.play().catch(() => {});
+  };
+  const stop = () => { fbStop(); if (m.src) { try { m.src.stop(); } catch (e) {} try { m.src.disconnect(); } catch (e) {} m.src = null; } };
   const start = () => {
     stop();
+    if (m.fb && !m.buf) return fbStart();
     const cx = MX.ctx;
     if (!cx || !m.buf || !m.url || vid.paused) return;
+    if (!mediaAllowed(vid)) return;
     const t = vid.currentTime;
     if (t >= m.buf.duration) return;
     const s = cx.createBufferSource();
@@ -280,7 +408,7 @@ function mxGet(vid, create = true) {
     s.start(0, t);
     m.src = s; m.off = t; m.at = cx.currentTime;
   };
-  const gain = () => { if (m.sg) m.sg.gain.value = vid.muted ? 0 : m.sv; };
+  const gain = () => { if (m.sg) m.sg.gain.value = vid.muted ? 0 : m.sv; if (m.aud) { m.aud.muted = vid.muted; m.aud.volume = Math.min(1, Math.max(0, m.sv)); } };
   ["play", "playing", "seeked", "ratechange"].forEach((ev) => vid.addEventListener(ev, start));
   ["pause", "waiting"].forEach((ev) => vid.addEventListener(ev, stop));
   vid.addEventListener("timeupdate", () => {
@@ -297,8 +425,8 @@ function mxGet(vid, create = true) {
   m.setSound = (url) => {
     url = url || "";
     if (url === m.url) return;
-    m.url = url; m.buf = null; stop();
-    if (url) mxLoad(url).then((b) => { if (m.url === url) { m.buf = b; start(); } });
+    m.url = url; m.buf = null; m.fb = false; stop();
+    if (url) mxLoad(url).then((b) => { if (m.url === url) { m.buf = b; m.fb = !b; start(); } });
   };
   m.kick = () => { if (m.url && m.buf && !vid.paused) start(); };
   MX.map.set(vid, m);
@@ -306,6 +434,31 @@ function mxGet(vid, create = true) {
   return m;
 }
 // feed / card clips that carry a sound or a changed volume get mixed
+// true on Save data, the browser's own data-saver flag, or a known mobile connection
+function lowData() {
+  try { const c = navigator.connection; return (typeof dsOn === "function" && dsOn()) || !!(c && (c.saveData || c.type === "cellular")); } catch (e) { return false; }
+}
+function hardSaver() {
+  try { const c = navigator.connection; return (typeof dsOn === "function" && dsOn()) || !!(c && c.saveData); } catch (e) { return false; }
+}
+function warmClip(n) {
+  const nv = n.querySelector("video.vid");
+  if (nv && nv.preload !== "auto" && !(nv.duration > 60)) nv.preload = "auto";   // long videos are never pre-buffered
+  const im = n.querySelector("img.pimg");
+  if (im) { im.dataset.eager = "1"; im.loading = "eager"; }
+}
+// the clip on screen + the next 2 (just 1 on mobile data, none when Data saver is on)
+function warmNext(vid) {
+  if (hardSaver()) return;
+  let n = vid.closest(".clip");
+  n = n && n.nextElementSibling;
+  for (let i = 0, k = lowData() ? 1 : 2; i < k && n; i++, n = n.nextElementSibling) warmClip(n);
+}
+// when the feed opens: the first few clips and photos load right away, the rest wait until you get close
+function warmStart() {
+  if (hardSaver()) return;
+  $$("#feed .clip").slice(0, lowData() ? 2 : 3).forEach(warmClip);
+}
 function mxPrep(vid) {
   const clip = vid.closest(".clip");
   if (!clip || !clip.dataset.mx) return;
@@ -423,14 +576,14 @@ $("#camNative").onchange = (e) => {
 };
 function handleVideoFile(file) {
   postMsg.textContent = "";
-  if (file.size > MAX_MB * 1048576) { postMsg.textContent = "That video is over " + MAX_MB + " MB. Pick a shorter one."; return; }
+  if (file.size > MAX_MB * 1048576) { postMsg.textContent = "That video is over " + MAX_MB + " MB. Record it in 720p or pick a shorter one."; return; }
   const url = URL.createObjectURL(file);
   const probe = document.createElement("video");
   probe.preload = "metadata";
   probe.onloadedmetadata = () => {
     const d = probe.duration;
     URL.revokeObjectURL(url);
-    if (isFinite(d) && d > MAX_SECONDS + 0.5) { postMsg.textContent = "Videos can be up to " + MAX_SECONDS + " seconds. Yours is " + Math.round(d) + "s."; return; }
+    if (isFinite(d) && d > MAX_SECONDS + 0.5) { postMsg.textContent = "Videos can be up to 3 minutes. Yours is " + Math.floor(d / 60) + "m " + Math.round(d % 60) + "s."; return; }
     picked = file;
     if (postVid.src) URL.revokeObjectURL(postVid.src);
     postVid.src = URL.createObjectURL(file);
@@ -459,7 +612,7 @@ $("#postForm").addEventListener("submit", async (e) => {
   try {
     const ext = (picked.name.split(".").pop() || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "") || "mp4";
     path = MIXO.user.id + "/" + Date.now() + "." + ext;
-    const up = await sb.storage.from("videos").upload(path, picked, { contentType: picked.type || "video/mp4" });
+    const up = await sb.storage.from("videos").upload(path, picked, { cacheControl: "31536000", contentType: picked.type || "video/mp4" });
     if (up.error) throw up.error;
     const url = sb.storage.from("videos").getPublicUrl(path).data.publicUrl;
     const row = { user_id: MIXO.user.id, type: "video", caption: e.target.caption.value.trim(), media_url: url };
@@ -652,7 +805,7 @@ $$("#camModes button").forEach((b) => (b.onclick = () => {
   cam.max = +b.dataset.s;
   $$("#camModes button").forEach((x) => x.classList.toggle("on", x === b));
 }));
-$("#camStory").onclick = () => { const f = cam.file; if (!f) return; camClose(); postStory(f); };
+$("#camStory").onclick = () => { const f = cam.file; if (!f) return; if (cam.sound && !cam.reply) { f._sound = { id: cam.sound.id, name: cam.sound.name, url: cam.sound.url }; f._vv = 0; } camClose(); postStory(f); };
 $("#camRetake").onclick = () => { $("#camRevVid").pause(); $("#camReview").classList.add("hidden"); };
 $("#camNext").onclick = () => {
   const f = cam.file;
@@ -704,7 +857,7 @@ async function openSoundPicker(target) {
   spTarget = target === "post" ? "post" : "cam";
   const body = $("#spBody");
   $("#sndPick").classList.remove("hidden");
-  body.innerHTML = '<p class="hint">Loading...</p>';
+  body.innerHTML = '<p class="hint"><i class="mx-spin"></i></p>';
   try {
     const list = await queryPosts((q) => q.eq("type", "video").order("created_at", { ascending: false }).limit(40));
     spRows = list.map((p) => ({ id: String(p.id), url: p.img, name: p.name, avatar: p.avatar, time: p.time }));
@@ -751,7 +904,7 @@ async function openSound(id) {
   snd.root = null;
   $(".snd-sheet").classList.remove("full");
   $("#sndPage").classList.remove("hidden");
-  $("#sndGrid").innerHTML = '<p class="snd-hint">Loading...</p>';
+  $("#sndGrid").innerHTML = '<p class="snd-hint"><i class="mx-spin"></i></p>';
   ["#sndCount", "#sndCreators", "#sndLikes"].forEach((k) => ($(k).textContent = "-"));
   const root = await fetchOne(id).catch(() => null);
   if (!root) { closeSound(); return toast("That sound isn't available anymore."); }
@@ -847,9 +1000,9 @@ async function openVidCard(id, ctx) {
       if (en.isIntersecting) {
         vid.muted = !MIXO.sound;
         clip.classList.remove("paused");
-        mxPrep(vid);
+        mxPrep(vid); warmNext(vid);
         vid.play().catch(() => { vid.muted = true; vid.play().catch(() => {}); });
-      } else { vid.pause(); vid.currentTime = 0; }
+      } else { vid.pause(); vid.currentTime = 0; endHold(clip); }
     });
   }, { root: sc, threshold: 0.7 });
   $$("video.vid", sc).forEach((v) => { v.playsInline = true; vcIo.observe(v); });
@@ -857,12 +1010,8 @@ async function openVidCard(id, ctx) {
 $("#vcClose").onclick = closeVidCard;
 $("#vcSheet").addEventListener("click", (e) => { if (e.target.id === "vcSheet") closeVidCard(); });
 $("#vcCard").addEventListener("click", clipClick);
-$("#vcCard").addEventListener("click", (e) => {
-  const clip = e.target.closest(".clip");
-  if (clip && !e.target.closest("[data-act], .info")) tapVideo(clip);
-});
 
-$("#sndStory").onclick = () => $("#stFile").click();
+$("#sndStory").onclick = () => { const r = snd.root; stPend = r && r.img ? { id: r.id, name: r.name, url: r.img } : null; $("#stFile").click(); };
 
 // ---------- connect + profile ----------
 // ---------- edit profile ----------
@@ -905,7 +1054,7 @@ function paintCountryPick() {
   const real = (MIXO.profile || {}).real_country;
   $("#cpReal").textContent = real || "Not found yet";
   $('#countryPick [data-v="real"]').disabled = !real;
-  if (!real) countryChoice = "earth";
+  if (!real) countryChoice = "none";
   $$("#countryPick button").forEach((b) => b.classList.toggle("on", b.dataset.v === countryChoice));
 }
 $("#countryPick").addEventListener("click", (e) => {
@@ -921,7 +1070,8 @@ function openEdit() {
   const f = $("#editForm");
   f.display_name.value = p.display_name || "";
   f.bio.value = p.bio || "";
-  countryChoice = p.country === "Earth" ? "earth" : "real";
+  f.link.value = p.link || "";
+  countryChoice = (p.country === "Earth" || p.country === "None") ? "none" : "real";
   paintCountryPick();
   paintEdit();
   $("#editMsg").textContent = "";
@@ -935,7 +1085,7 @@ $("#editSheet").onclick = (e) => { if (e.target.id === "editSheet") $("#editShee
 function paintEdit() {
   const p = MIXO.profile || {};
   paintAvatar($("#editAv"), p, p.display_name || p.username);
-  $("#editBanner").style.backgroundImage = p.banner_url ? `url("${p.banner_url}")` : "";
+  $("#editBanner").style.backgroundImage = p.banner_url && !isVidUrl(p.banner_url) ? `url("${p.banner_url}")` : "";
 }
 
 // Opens the crop screen. Resolves with a JPEG blob, or null if cancelled.
@@ -1029,7 +1179,7 @@ function openCropper(file, kind) {
 async function uploadPicture(blob, kind) {
   const col = kind === "banner" ? "banner_url" : "avatar_url";
   const path = MIXO.user.id + "/" + kind + ".jpg";
-  const up = await sb.storage.from("avatars").upload(path, blob, { upsert: true, contentType: "image/jpeg" });
+  const up = await sb.storage.from("avatars").upload(path, blob, { cacheControl: "31536000", upsert: true, contentType: "image/jpeg" });
   if (up.error) throw up.error;
   const url = sb.storage.from("avatars").getPublicUrl(path).data.publicUrl + "?v=" + Date.now();
   const res = await sb.from("profiles").update({ [col]: url }).eq("id", MIXO.user.id).select().single();
@@ -1049,6 +1199,7 @@ async function uploadPicture(blob, kind) {
       const msg = $("#editMsg");
       msg.textContent = "";
       try {
+        if (kind === "banner" && /^video\//.test(file.type)) { msg.textContent = "Uploading..."; await uploadBannerClip(file); msg.textContent = "Live banner updated."; return; }
         const blob = await openCropper(file, kind);
         if (!blob) return;
         msg.textContent = "Uploading...";
@@ -1068,9 +1219,12 @@ $("#editForm").addEventListener("submit", async (e) => {
   btn.disabled = true;
   msg.textContent = "";
   try {
-    const upd = { display_name, bio: f.bio.value.trim() };
+    let link = (f.link.value || "").trim().replace(/\s+/g, "");
+    if (link && !/^https?:\/\//i.test(link)) link = "https://" + link;
+    if (link && !/^https?:\/\/[^\s.]+\.[^\s]{2,}/i.test(link)) { msg.textContent = "Enter a valid link."; btn.disabled = false; return; }
+    const upd = { display_name, bio: f.bio.value.trim(), link: link || null };
     const real = (MIXO.profile || {}).real_country;
-    if (countryChoice === "earth") upd.country = "Earth";
+    if (countryChoice === "none") upd.country = "None";
     else if (real) upd.country = real;
     const { data, error } = await sb.from("profiles")
       .update(upd)
@@ -1158,7 +1312,7 @@ async function openList(kind, uid) {
   if (!sb || !uid) return;
   const followers = kind === "followers";
   $("#lsTitle").textContent = followers ? "Followers" : "Following";
-  $("#lsBody").innerHTML = '<p class="hint">Loading...</p>';
+  $("#lsBody").innerHTML = '<p class="hint"><i class="mx-spin"></i></p>';
   $("#listSheet").classList.remove("hidden");
   const r = await sb.from("follows")
     .select("p:profiles!" + (followers ? "follower_id" : "following_id") + "(id,username,display_name,avatar_url,bio,country)")
@@ -1206,10 +1360,12 @@ function openCreator(v) {
   $("#cName").textContent = v.name;
   $("#cUser").textContent = "@" + v.user;
   showStats("c", v.profile || { following: 0, followers: 0, likes: 0 });
-  $("#cBio").textContent = v.bio || "";
+  $("#cBio").innerHTML = md(v.bio || ""); trFresh($("#cBio"));
+  paintLink($("#cLink"), "");
   setLoc($("#cCountry"), v.country, "Not set");
   $("#cFollow").dataset.uid = v.uid || "";
   paintFollow(v.uid || "");
+  paintStoryRings();
   go("creator");
   if (v.uid) refreshCreatorStats(v.uid);
   cUid = v.uid || ""; cTab = 0;
@@ -1218,6 +1374,7 @@ function openCreator(v) {
   $("#cTabs").classList.toggle("hidden", !v.uid);
   $("#cBanner").classList.remove("custom");
   $("#cBannerImg").classList.add("hidden");
+  const cbv = $("#cBanner video.bvid"); if (cbv) { cbv.pause(); cbv.classList.add("hidden"); }
   $("#cGrid").innerHTML = "";
   if (v.uid && sb) { loadCreatorProfile(v.uid); loadCreatorPosts(); }
 }
@@ -1249,8 +1406,8 @@ function clipHTML(v) {
   const isVid = type === "video" && v.src;
   const mx = !!(isVid && (v.sndUrl || (v.vv !== undefined && v.vv !== null && v.vv !== 1)));
   const videoMedia = `<video class="vid"${mx ? ' crossorigin="anonymous"' : ""} src="${esc(v.src)}" loop muted playsinline webkit-playsinline disablepictureinpicture disableremoteplayback controlslist="nofullscreen nodownload noremoteplayback" preload="metadata"></video><div class="pp"><svg class="ic" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></div>`;
-  const media = type === "photo" ? `<img class="pimg" src="${esc(v.src)}" alt="" draggable="false">`
-    : type === "topic" ? `<div class="topic" style="background:${topicBg(v.id)}"><p>${esc(v.caption)}</p></div>`
+  const media = type === "photo" ? `<img class="pimg" src="${esc(v.src)}" alt="" draggable="false" loading="lazy" decoding="async">`
+    : type === "topic" ? `<div class="topic" style="background:${topicBg(v.id)}"><p>${md(v.caption)}</p></div>`
     : v.src ? videoMedia : `<div class="bg"></div><span class="tag">Preview layout</span>`;
   return `
   <article class="clip" data-id="${esc(v.id)}"${mx ? ` data-mx="1" data-sv="${v.sv == null ? 1 : v.sv}" data-vv="${v.vv == null ? 1 : v.vv}" data-sndurl="${esc(v.sndUrl || "")}"` : ""}>
@@ -1259,7 +1416,7 @@ function clipHTML(v) {
     ${isVid ? `<div class="pill"><span class="arr"><i></i><i></i></span><span class="pt">Pull down to lock 2x speed</span></div>` : ""}
     <div class="info">
       <div class="user">@${esc(v.user)}</div>
-      ${v.caption && type !== "topic" ? `<p class="cap">${esc(v.caption)}</p>` : ""}
+      ${v.caption && type !== "topic" ? `<p class="cap">${md(v.caption)}</p>` : ""}
       ${v.loc ? `<div class="ptag">${icon("pin")}<span>${esc(v.loc)}</span></div>` : ""}${v.link && /^https?:\/\//i.test(v.link) ? `<a class="plink" href="${esc(v.link)}" target="_blank" rel="noopener noreferrer">${esc(v.link.replace(/^https?:\/\//i, "").slice(0, 32))}</a>` : ""}
       ${type === "video" ? `<div class="snd" data-act="sound">${icon("music")}<span>${esc(v.snd ? v.snd.name + " - Original sound" : (v.name ? "Original sound - " + v.name : v.sound))}</span></div>` : ""}
     </div>
@@ -1289,7 +1446,7 @@ async function renderFeed() {
     feed.innerHTML = videos.map(clipHTML).join("");
     return;
   }
-  feed.innerHTML = emptyFeed("Loading videos...");
+  feed.innerHTML = "";
   try {
     const list = await queryPosts((q) => q.eq("type", "video").order("created_at", { ascending: false }).limit(30));
     videos = list.map((o) => Object.assign(o, { src: o.img, caption: o.text, sound: "Original sound" }));
@@ -1318,7 +1475,7 @@ function watchVideos() {
         MIXO.current = vid;
         vid.muted = !MIXO.sound;
         vid.closest(".clip").classList.remove("paused");
-        mxPrep(vid);
+        mxPrep(vid); warmNext(vid);
         vid.play().catch(() => { vid.muted = true; vid.play().catch(() => {}); });
       } else {
         vid.pause();
@@ -1328,14 +1485,25 @@ function watchVideos() {
     });
   }, { root: $("#feed"), threshold: 0.7 });
   $$("#feed video.vid").forEach((v) => { v.playsInline = true; v.setAttribute("playsinline", ""); io.observe(v); });
+  warmStart();
 }
 function pauseAll() { $$("video.vid").forEach((v) => v.pause()); }
+function quietFeed() {
+  try { $$("#feed video").forEach((v) => { if (!v.paused) v.pause(); }); } catch (e) {}
+  try { MX.all.forEach((m) => { try { if (m.aud) m.aud.pause(); } catch (e) {} try { if (m.src) { m.src.stop(); m.src = null; } } catch (e) {} }); } catch (e) {}
+}
+function killMedia(keep) {
+  try { $$("video,audio").forEach((m) => { if (keep && m.closest(keep)) return; try { m.pause(); } catch (e) {} }); } catch (e) {}
+  try { MX.all.forEach((m) => { try { if (m.aud) m.aud.pause(); } catch (e) {} try { if (m.src) m.src.stop(); } catch (e) {} }); } catch (e) {}
+  try { if (typeof vAud !== "undefined" && vAud) vAud.pause(); } catch (e) {}
+}
 document.addEventListener("visibilitychange", () => { if (document.hidden) pauseAll(); else if ($("#home").classList.contains("on") && MIXO.current) MIXO.current.play().catch(() => {}); });
 
 // tap video: first tap turns sound on, later taps pause / play
 function tapVideo(clip) {
   const vid = $("video.vid", clip);
-  if (!vid) return;
+  if (!vid || !mediaAllowed(vid)) return;
+  if (Date.now() - sndAt < 700) return;
   if (vid.muted) { MIXO.sound = true; $$("video.vid").forEach((x) => { x.muted = false; const m = mxGet(x, false); if (m) m.kick(); }); return; }
   if (vid.paused) { vid.play().catch(() => {}); clip.classList.remove("paused"); }
   else { vid.pause(); clip.classList.add("paused"); }
@@ -1378,7 +1546,8 @@ function burst(clip, e) {
 }
 
 let lastTap = 0, lastX = 0, lastY = 0, tapTimer;
-$("#feed").addEventListener("pointerup", (e) => {
+const onHosts2 = (ev, fn) => [$("#feed"), $("#vcCard")].forEach((h) => h.addEventListener(ev, fn));
+onHosts2("pointerup", (e) => {
   if (justHeld || hold) return;
   if (e.target.closest("[data-act], .info")) { lastTap = 0; return; }
   const clip = e.target.closest(".clip");
@@ -1386,7 +1555,8 @@ $("#feed").addEventListener("pointerup", (e) => {
   const now = Date.now();
   if (now - lastTap < 320 && Math.hypot(e.clientX - lastX, e.clientY - lastY) < 70) {
     clearTimeout(tapTimer);
-    const v = videos.find((x) => x.id == clip.dataset.id);
+    const v = videos.find((x) => x.id == clip.dataset.id) || postCache.get(String(clip.dataset.id));
+    if (!v) return;
     if (MIXO.user) { if (!social.likes.has(String(v.id))) toggleLike(v.id); }
     else if (!state.liked.has(v.id)) setLike(v, true);
     burst(clip, e);
@@ -1420,10 +1590,12 @@ function endHold(c) { // reset everything for a clip (used when it scrolls away)
   hLocked = false; hold = false; hPulled = false;
 }
 const feedEl = $("#feed");
-feedEl.addEventListener("pointerdown", (e) => {
+const onHosts = (ev, fn, o) => [$("#feed"), $("#vcCard")].forEach((h) => h.addEventListener(ev, fn, o));
+onHosts("pointerdown", (e) => {
   if (e.target.closest("[data-act], .info")) return;
   const clip = e.target.closest(".clip");
   if (!clip || !hVid(clip)) return;
+  { const r = clip.getBoundingClientRect(), fx = (e.clientX - r.left) / r.width; if (fx > 0.33 && fx < 0.67) return; }   // hold on the left or right side, never the middle (like TikTok)
   hClip = clip; hY = e.clientY; hX = e.clientX; hPulled = false;
   clearTimeout(hTimer);
   hTimer = setTimeout(() => {
@@ -1434,7 +1606,7 @@ feedEl.addEventListener("pointerdown", (e) => {
     if (navigator.vibrate) navigator.vibrate(10);
   }, 300);
 });
-feedEl.addEventListener("pointermove", (e) => {
+onHosts("pointermove", (e) => {
   if (!hold) { if (Math.hypot(e.clientX - hX, e.clientY - hY) > 12) clearTimeout(hTimer); return; }
   if (hPulled || e.clientY - hY <= 70) return;
   hPulled = true;
@@ -1460,10 +1632,10 @@ const holdEnd = () => {
     pillHide(hClip);
   }
 };
-feedEl.addEventListener("pointerup", holdEnd);
-feedEl.addEventListener("pointercancel", holdEnd);
-feedEl.addEventListener("touchmove", (e) => { if (hold) e.preventDefault(); }, { passive: false });
-feedEl.addEventListener("contextmenu", (e) => e.preventDefault());
+onHosts("pointerup", holdEnd);
+onHosts("pointercancel", holdEnd);
+onHosts("touchmove", (e) => { if (hold) e.preventDefault(); }, { passive: false });
+onHosts("contextmenu", (e) => e.preventDefault());
 
 // ---------- photo post (image + description) ----------
 const photoSheet = $("#photoSheet"), photoMsg = $("#photoMsg"), photoPrev = $("#photoPrev");
@@ -1523,7 +1695,7 @@ $("#photoForm").addEventListener("submit", async (e) => {
   let path = "";
   try {
     path = MIXO.user.id + "/post-" + Date.now() + ".jpg";
-    const up = await sb.storage.from("avatars").upload(path, photoBlob, { contentType: "image/jpeg" });
+    const up = await sb.storage.from("avatars").upload(path, photoBlob, { cacheControl: "31536000", contentType: "image/jpeg" });
     if (up.error) throw up.error;
     const url = sb.storage.from("avatars").getPublicUrl(path).data.publicUrl;
     const ins = await sb.from("posts").insert({ user_id: MIXO.user.id, type: "photo", caption: e.target.caption.value.trim(), media_url: url });
@@ -1765,7 +1937,7 @@ function setReply(id, user, isReply) {
 // silent = keep what is on screen until the new list arrives (used after sending / deleting)
 async function loadComments(silent, keepScroll) {
   const forId = comId, was = comList.scrollTop;
-  if (!silent) comList.innerHTML = '<p class="cmt-empty">Loading...</p>';
+  if (!silent) comList.innerHTML = '<p class="cmt-empty"><i class="mx-spin"></i></p>';
   const q = (cols) => sb.from("post_comments").select(cols).eq("post_id", comId).order("created_at", { ascending: true });
   let r = await q(COM_BASE + ",image_url,parent_id,video_url");
   if (r.error) r = await q(COM_BASE + ",image_url,parent_id");
@@ -1781,7 +1953,7 @@ async function loadComments(silent, keepScroll) {
     const p = (Array.isArray(c.profiles) ? c.profiles[0] : c.profiles) || {};
     const u = p.username || "user";
     const av = p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="">` : esc(u[0].toUpperCase());
-    return `<div class="cmt"><div class="pc-av sm">${av}</div><div class="cb"><b>@${esc(u)}</b><span>${ago(c.created_at)}</span>${c.body ? `<p>${esc(c.body)}</p>` : ""}${c.image_url ? `<img class="cmt-img" src="${esc(c.image_url)}" alt="" loading="lazy">` : ""}${c.video_url ? `<video class="cmt-vid" src="${esc(c.video_url)}" controls playsinline preload="metadata"></video>` : ""}<button type="button" class="cmt-rep" data-top="${esc(topId)}" data-user="${esc(u)}" data-reply="${c.parent_id ? 1 : 0}">${icon("cmreply")}Reply</button>${(owner === me && c.user_id !== me) ? `<button type="button" class="cmt-vrep" data-top="${esc(topId)}" data-user="${esc(u)}">${icon("video")}Reply with video</button>` : ""}${(c.user_id === me || owner === me) ? `<button type="button" class="cmt-del" data-cid="${esc(c.id)}" data-own="${c.user_id === me ? 1 : 0}" data-img="${esc(c.image_url || "")}" data-vid="${esc(c.video_url || "")}" aria-label="Delete comment">${icon("trash")}</button>` : ""}</div></div>`;
+    return `<div class="cmt"><div class="pc-av sm go-prof" data-uid="${esc(c.user_id || "")}">${av}</div><div class="cb"><b class="go-prof" data-uid="${esc(c.user_id || "")}">@${esc(u)}</b><span>${ago(c.created_at)}</span>${c.body ? `<p>${md(c.body)}</p>` : ""}${c.image_url ? `<img class="cmt-img" src="${esc(c.image_url)}" alt="" loading="lazy">` : ""}${c.video_url ? `<video class="cmt-vid" src="${esc(c.video_url)}" controls playsinline preload="metadata"></video>` : ""}<button type="button" class="cmt-rep" data-top="${esc(topId)}" data-user="${esc(u)}" data-reply="${c.parent_id ? 1 : 0}">${icon("cmreply")}Reply</button>${(owner === me && c.user_id !== me) ? `<button type="button" class="cmt-vrep" data-top="${esc(topId)}" data-user="${esc(u)}">${icon("video")}Reply with video</button>` : ""}${(c.user_id === me || owner === me) ? `<button type="button" class="cmt-del" data-cid="${esc(c.id)}" data-own="${c.user_id === me ? 1 : 0}" data-img="${esc(c.image_url || "")}" data-vid="${esc(c.video_url || "")}" aria-label="Delete comment">${icon("trash")}</button>` : ""}</div></div>`;
   };
   comList.innerHTML = r.data.filter((c) => !c.parent_id).map((c) =>
     one(c, c.id) + (kids[c.id] ? `<div class="cmt-kids">${kids[c.id].map((k) => one(k, c.id)).join("")}</div>` : "")).join("");
@@ -1816,6 +1988,8 @@ comSheet.onclick = (e) => { if (e.target.id === "comSheet") comSheet.classList.a
   });
 })();
 comList.addEventListener("click", (e) => {
+  const gp = e.target.closest(".go-prof");
+  if (gp && gp.dataset.uid) return openUserById(gp.dataset.uid);
   const d = e.target.closest(".cmt-del");
   if (d) return deleteComment(d);
   const v = e.target.closest(".cmt-vrep");
@@ -1848,7 +2022,7 @@ $("#comForm").addEventListener("submit", async (e) => {
     const row = { post_id: comId, body };
     if (comImg) {
       const path = MIXO.user.id + "/comment-" + Date.now() + ".jpg";
-      const up = await sb.storage.from("avatars").upload(path, comImg, { contentType: "image/jpeg" });
+      const up = await sb.storage.from("avatars").upload(path, comImg, { cacheControl: "31536000", contentType: "image/jpeg" });
       if (up.error) throw up.error;
       row.image_url = sb.storage.from("avatars").getPublicUrl(path).data.publicUrl;
     }
@@ -1954,7 +2128,7 @@ async function deleteComment(btn) {
 
 // ---------- explore: Pictures / Topics / Trending ----------
 let exTab = 0; // 0 = pictures, 1 = topics, 2 = trending
-const exEmpty = (msg) => `<div class="empty"><svg class="ic big"><use href="#i-explore"/></svg><p>${msg}</p></div>`;
+const exEmpty = (msg, up) => `<div class="empty"><svg class="ic big"><use href="${up ? "#x-up" : "#i-explore"}"/></svg><p>${msg}</p></div>`;
 function setExTab(i) {
   exTab = i;
   $$("#explore .seg button").forEach((b, n) => b.classList.toggle("on", n === i));
@@ -1972,7 +2146,7 @@ async function loadExplore() {
       list.sort((a, b) => b.likes - a.likes || b.comments - a.comments || new Date(b.time) - new Date(a.time));
     }
     box.innerHTML = list.length ? '<div class="pcl">' + list.map(postCard).join("") + "</div>"
-      : exEmpty(["No pictures yet.<br>Photo posts will appear here.", "No topics yet.<br>Topics will appear here.", "Nothing trending yet.<br>Topics and photos with 5K+ likes show up here."][tab]);
+      : exEmpty(["No pictures yet.<br>Photo posts will appear here.", "No topics yet.<br>Topics will appear here.", "Nothing trending yet."][tab], tab === 2);
   } catch (err) { if (tab === exTab) box.innerHTML = exEmpty(esc(socialErr(err))); }
 }
 $$("#explore .seg button").forEach((b, i) => b.addEventListener("click", () => { exTab = i; loadExplore(); }));
@@ -2080,13 +2254,14 @@ async function refreshActivity() {
     const mineP = "posts!inner(user_id,type,media_url)";
     const cols = "id,post_id,user_id,body,image_url,video_url,parent_id,created_at";
     const myc = await run(sb.from("post_comments").select("id").eq("user_id", me).order("created_at", { ascending: false }).limit(100));
-    const [likes, saves, coms, reps, folls, news] = await Promise.all([
+    const [likes, saves, coms, reps, folls, news, slikes] = await Promise.all([
       run(sb.from("post_likes").select("post_id,user_id,created_at," + mineP).eq("posts.user_id", me).neq("user_id", me).order("created_at", { ascending: false }).limit(lim)),
       run(sb.from("post_saves").select("post_id,user_id,created_at," + mineP).eq("posts.user_id", me).neq("user_id", me).order("created_at", { ascending: false }).limit(lim)),
       run(sb.from("post_comments").select(cols + "," + mineP).eq("posts.user_id", me).neq("user_id", me).order("created_at", { ascending: false }).limit(lim)),
       myc.length ? run(sb.from("post_comments").select(cols + ",posts(user_id,type,media_url)").in("parent_id", myc.map((x) => x.id)).neq("user_id", me).order("created_at", { ascending: false }).limit(lim)) : Promise.resolve([]),
       run(sb.from("follows").select("follower_id,created_at").eq("following_id", me).order("created_at", { ascending: false }).limit(30)),
       run(sb.from("announcements").select("id,title,body,created_at").order("created_at", { ascending: false }).limit(20)),
+      run(sb.from("story_likes").select("story_id,user_id,created_at,stories!inner(user_id,media_url,kind)").eq("stories.user_id", me).neq("user_id", me).order("created_at", { ascending: false }).limit(lim)),
     ]);
     const ts = (d) => new Date(d).getTime() || 0;
     const postOf = (r) => { const p = Array.isArray(r.posts) ? r.posts[0] : r.posts; return { id: r.post_id, type: (p && p.type) || "video", url: (p && p.media_url) || "" }; };
@@ -2103,6 +2278,16 @@ async function refreshActivity() {
       m.forEach((g) => items.push(g));
     };
     group(likes, "like");
+    const sm = new Map();
+    slikes.forEach((r) => {
+      if (social.blocked.has(r.user_id)) return;
+      const st = Array.isArray(r.stories) ? r.stories[0] : r.stories;
+      let g = sm.get(r.story_id);
+      if (!g) { g = { key: "sl:" + r.story_id, kind: "slike", at: 0, actors: [], story: true, post: { id: r.story_id, type: st && st.kind === "video" ? "video" : "photo", url: (st && st.media_url) || "" } }; sm.set(r.story_id, g); }
+      g.at = Math.max(g.at, ts(r.created_at));
+      if (!g.actors.includes(r.user_id)) g.actors.push(r.user_id);
+    });
+    sm.forEach((g) => items.push(g));
     group(saves, "save");
     const mine = new Set(myc.map((x) => x.id)), seenC = new Set();
     coms.concat(reps).forEach((r) => {
@@ -2129,6 +2314,18 @@ const meId = () => (MIXO.user ? MIXO.user.id : null);
 const otherOf = (c) => (c.user_a === meId() ? c.user_b : c.user_a);
 const isReq = (c) => c.status === "request" && c.initiator !== meId();   // someone wrote to me first
 const isMsg = (c) => c.status === "accepted" || c.initiator === meId();   // normal chats + ones I started
+
+// A reply / story message is a normal text message with an invisible header: U+2063 kind U+2063 quoted-text U+2063 text
+//   kind: s = about your story, a = quoting the sender's own message, b = quoting the other person's message
+const QM = "\u2063";
+function encQuote(kind, snip, text) { return QM + kind + QM + String(snip || "").replace(/\u2063/g, "").slice(0, 90) + QM + text; }
+function decBody(body) {
+  const m = /^\u2063([sab])\u2063([^\u2063]*)\u2063([\s\S]*)$/.exec(body || "");
+  if (!m) return { kind: "", snip: "", text: body || "" };
+  const sm = m[1] === "s" && /^story:(.+)$/.exec(m[2]);
+  return { kind: m[1], snip: sm ? "" : m[2], text: m[3], story: sm ? sm[1] : "" };
+}
+function snipOf(m) { return m.kind === "image" ? "📷 Photo" : m.kind === "voice" ? "🎙️ Voice message" : decBody(m.body).text.replace(/\s+/g, " ").slice(0, 90); }
 
 function inboxErr(e) {
   const m = (e && e.message) || "";
@@ -2178,16 +2375,19 @@ const refreshInboxSoon = () => { clearTimeout(inboxTimer); inboxTimer = setTimeo
 function previewOf(c) {
   const k = inbox.lastKind.get(c.id);
   if (k && Math.abs(new Date(k.created_at) - new Date(c.last_message_at)) < 5000) return k.kind === "image" ? "📷" : "🎙️";
-  const t = (c.last_message || "").trim();
+  const dq = decBody(c.last_message || "");
+  const t = (dq.kind && dq.kind !== "s" ? "↩ " : "") + dq.text.trim();
   if (/^(📷|🖼️)?\s*(photo|picture|image)s?$/i.test(t)) return "📷";
   if (/^(🎙️|🎤)?\s*voice(\s*(note|message))?$/i.test(t)) return "🎙️";
   return t;
 }
 
+const STORY_BADGE = '<i class="stbadge"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2" fill="none" stroke="#fff" stroke-width="1.8" stroke-dasharray="3.4 2.3" stroke-linecap="round"/><path d="M10 8.5v7l5.8-3.5z" fill="#fff"/></svg></i>';
+const isStoryMsg = (c) => decBody(c.last_message || "").kind === "s";
 function renderInbox() {
   const reqs = inbox.convs.filter(isReq);
   const msgs = inbox.convs.filter(isMsg);
-  const unreadMsgs = msgs.reduce((n, c) => n + (inbox.unread.get(c.id) || 0), 0);
+  const unreadMsgs = msgs.reduce((n, c) => n + (cpGet(otherOf(c)).m ? 0 : (inbox.unread.get(c.id) || 0)), 0);
   const unreadAct = actUnread();
   inbox.base = unreadMsgs + reqs.length;
   setBadge(inbox.base + unreadAct);
@@ -2198,7 +2398,7 @@ function renderInbox() {
   $("#inTabAct").innerHTML = "Activity" + (unreadAct ? ` <i class="bdg">${unreadAct}</i>` : "");
   const box = $("#inList");
   if (inbox.tab === "act") return renderActivity(box);
-  const list = inbox.tab === "req" ? reqs : msgs;
+  const list = inbox.tab === "req" ? reqs : msgs.map((c, i) => [c, i]).sort((a, b) => (cpGet(otherOf(b[0])).p ? 1 : 0) - (cpGet(otherOf(a[0])).p ? 1 : 0) || a[1] - b[1]).map((x) => x[0]);
   if (inbox.error) { box.innerHTML = `<p class="hint c">${esc(inbox.error)}</p>`; return; }
   if (!list.length) {
     box.innerHTML = `<div class="empty">${icon("inbox").replace('class="ic"', 'class="ic big"')}<p>${inbox.tab === "req" ? "No message requests." : MIXO.user ? "No messages yet.<br>Follow people and say hello." : "Log in to see your messages."}</p></div>`;
@@ -2208,7 +2408,7 @@ function renderInbox() {
     const p = inbox.profiles.get(otherOf(c)) || {};
     const n = inbox.unread.get(c.id) || 0;
     const prev = previewOf(c);
-    return `<button type="button" class="irow" data-c="${esc(c.id)}"><div class="iav"></div><div class="itx"><b>${esc(p.display_name || p.username || "User")}</b><span class="${n ? "new" : ""}">${esc(prev)}</span></div><div class="imeta"><small>${ago(c.last_message_at)}</small>${n ? `<i class="bdg">${n}</i>` : ""}</div></button>`;
+    return `<button type="button" class="irow" data-c="${esc(c.id)}"><div class="iav"></div><div class="itx"><b>${esc(p.display_name || p.username || "User")}${cpGet(otherOf(c)).p ? icon("pin").replace('class="ic"', 'class="ic pinmk"') : ""}</b><span class="${n ? "new" : ""}">${isStoryMsg(c) ? STORY_BADGE : ""}${esc(prev)}</span></div><div class="imeta"><small>${ago(c.last_message_at)}</small>${n ? `<i class="bdg">${n}</i>` : ""}</div></button>`;
   }).join("");
   $$("#inList .iav").forEach((el, i) => { const p = inbox.profiles.get(otherOf(list[i])) || {}; setAv(el, p.avatar_url, p.username); });
 }
@@ -2216,7 +2416,7 @@ $("#inTabMsg").addEventListener("click", () => { inbox.tab = "msg"; renderInbox(
 $("#inTabReq").addEventListener("click", () => { inbox.tab = "req"; renderInbox(); });
 $("#inTabAct").addEventListener("click", () => { inbox.tab = "act"; renderInbox(); refreshActivity(); });
 
-const ACT_ICON = { like: "heart", save: "save", comment: "comment", reply: "comment", follow: "userplus" };
+const ACT_ICON = { slike: "heart", like: "heart", save: "save", comment: "comment", reply: "comment", follow: "userplus" };
 function actRow(x) {
   const unread = x.at > ACT.seen;
   const time = ago(x.at);
@@ -2227,9 +2427,9 @@ function actRow(x) {
   const id0 = x.actors[0], p = inbox.profiles.get(id0) || {};
   const name = p.display_name || p.username || "Someone";
   const more = x.actors.length > 1 ? ` and ${x.actors.length - 1} other${x.actors.length > 2 ? "s" : ""}` : "";
-  const noun = x.post ? (x.post.type === "video" ? "video" : x.post.type === "photo" ? "photo" : "topic") : "";
+  const noun = x.story ? "story" : x.post ? (x.post.type === "video" ? "video" : x.post.type === "photo" ? "photo" : "topic") : "";
   const prev = (x.text || "").slice(0, 70);
-  const what = x.kind === "like" ? "liked your " + noun
+  const what = x.kind === "slike" ? "liked your story" : x.kind === "like" ? "liked your " + noun
     : x.kind === "save" ? "saved your " + noun
     : x.kind === "follow" ? "started following you"
     : (x.kind === "reply" ? "replied to your comment" : "commented on your " + noun) + (prev ? ": " + prev : "");
@@ -2240,7 +2440,7 @@ function actRow(x) {
 function renderActivity(box) {
   const items = actItems();
   if (!items.length) {
-    box.innerHTML = `<div class="empty">${BELL.replace('class="ic bell"', 'class="ic big bell"')}<p>No activity yet.<br>Likes, saves, comments, new followers and news from MIXO will show up here.</p></div>`;
+    box.innerHTML = `<div class="empty">${BELL.replace('class="ic bell"', 'class="ic big bell"')}<p>No activity yet.</p></div>`;
     return;
   }
   box.innerHTML = items.map(actRow).join("");
@@ -2263,6 +2463,11 @@ async function actOpen(k, row, onPic) {
   if (x.kind === "online") return go("connect");
   if (x.kind === "news") return row.classList.toggle("open");
   if (x.kind === "follow") return actProfile(x.actors[0]);
+  if (x.kind === "slike") {
+    await loadStories();
+    const gi = ST.groups.findIndex((g) => g.uid === meId());
+    return gi >= 0 ? openStories(gi) : toast("That story has expired");
+  }
   if (x.post) {
     await openPostView(x.post.id);
     if (x.kind === "comment" || x.kind === "reply") openComments(x.post.id);
@@ -2273,6 +2478,7 @@ $("#inList").addEventListener("click", (e) => {
   if (!row) return;
   if (row.dataset.k) return actOpen(row.dataset.k, row, !!e.target.closest(".aav"));   // an Activity row (picture = their profile)
   const c = inbox.convs.find((x) => x.id === row.dataset.c);
+  if (c && e.target.closest(".iav")) return openUserById(otherOf(c));
   if (c && inbox.profiles.get(otherOf(c))) openChat(inbox.profiles.get(otherOf(c)));
 });
 
@@ -2328,6 +2534,7 @@ async function openChat(user) {
   chat.conv = inbox.convs.find((c) => otherOf(c) === user.id) || null;
   chat.msgs = [];
   chat.reacts = new Map();
+  clearReply();
   chat.open = true;
   $("#chatName").textContent = chat.user.display_name || chat.user.username || "User";
   $("#chatUser").textContent = "@" + (chat.user.username || "user");
@@ -2382,7 +2589,16 @@ function bubbleHTML(m) {
   let inner;
   if (m.kind === "image") inner = `<img src="${esc(signed.get(m.media_url) || "")}" alt="" data-full>`;
   else if (m.kind === "voice") inner = `<button type="button" class="vplay" data-src="${esc(signed.get(m.media_url) || "")}" aria-label="Play">${icon("play").replace('class="ic"', 'class="ic pl"')}${icon("pause").replace('class="ic"', 'class="ic pa"')}</button><div class="vbar"><i></i></div><span class="vdur">${fmtDur(m.media_secs || 0)}</span>`;
-  else inner = esc(m.body);
+  else {
+    const q = decBody(m.body);
+    inner = esc(q.text);
+    if (q.kind) {
+      const other = (chat.user && (chat.user.display_name || chat.user.username)) || "them";
+      const who = q.kind === "s" ? (mine ? "You replied to their story" : "Replied to your story")
+        : ((q.kind === "a") === mine ? (mine ? "You" : other) : (mine ? other : "You"));
+      inner = `<div class="bq ${q.kind === "s" ? "st" : ""}"${q.kind === "s" ? ` data-story="${esc(q.story)}" data-su="${esc(mine ? chat.uid : meId())}" role="button"` : ""}><b>${esc(who)}</b>${q.snip ? `<span>${esc(q.snip)}</span>` : ""}</div>` + inner;
+    }
+  }
   const groups = {};
   (chat.reacts.get(m.id) || []).forEach((r) => (groups[r.emoji] = groups[r.emoji] || []).push(r.user_id));
   const chips = Object.keys(groups).map((e) => `<button type="button" class="rxc ${groups[e].includes(meId()) ? "mine" : ""}" data-e="${esc(e)}">${e}${groups[e].length > 1 ? " " + groups[e].length : ""}</button>`).join("");
@@ -2427,9 +2643,12 @@ $("#chatForm").addEventListener("submit", async (e) => {
   if (chat.sending || !chat.uid) return;
   if (iAmLocked()) return showLimit();
   chat.sending = true; inp.value = ""; autoGrow(); syncSend();
-  const { data, error } = await sb.rpc("send_message", { p_to: chat.uid, p_body: text, p_kind: "text" });
+  const rp = chat.replyTo;
+  const body = rp ? encQuote(rp.kind, rp.snip, text) : text;
+  clearReply();
+  const { data, error } = await sb.rpc("send_message", { p_to: chat.uid, p_body: body, p_kind: "text" });
   chat.sending = false;
-  if (error) { inp.value = text; autoGrow(); syncSend(); return /request pending/i.test(error.message || "") ? showLimit() : toast(inboxErr(error)); }
+  if (error) { inp.value = text; if (rp) setReply(rp.id); autoGrow(); syncSend(); return /request pending/i.test(error.message || "") ? showLimit() : toast(inboxErr(error)); }
   await afterSend(data);
 });
 $("#chatSend").addEventListener("pointerdown", (e) => e.preventDefault()); // keeps the keyboard open
@@ -2440,7 +2659,7 @@ async function sendMedia(kind, blob, ext, type, secs) {
   chat.sending = true;
   try {
     const path = meId() + "/" + (kind === "image" ? "img-" : "voice-") + Date.now() + "." + ext;
-    const up = await sb.storage.from("chat").upload(path, blob, { contentType: type });
+    const up = await sb.storage.from("chat").upload(path, blob, { cacheControl: "31536000", contentType: type });
     if (up.error) throw up.error;
     const { data, error } = await sb.rpc("send_message", { p_to: chat.uid, p_body: "", p_kind: kind, p_media: path, p_secs: secs });
     if (error) { sb.storage.from("chat").remove([path]); throw error; }
@@ -2530,11 +2749,23 @@ async function deleteMsg(mid) {
   if (m.media_url) sb.storage.from("chat").remove([m.media_url]);
   refreshInbox();
 }
+function setReply(mid) {
+  const m = chat.msgs.find((x) => x.id === mid); if (!m) return;
+  const mineMsg = m.sender_id === meId();
+  chat.replyTo = { id: mid, kind: mineMsg ? "a" : "b", snip: snipOf(m) };
+  $("#chatReplyWho").textContent = "Replying to " + (mineMsg ? "yourself" : ((chat.user && (chat.user.display_name || chat.user.username)) || "them"));
+  $("#chatReplyTxt").textContent = chat.replyTo.snip;
+  $("#chatReplyCtx").classList.remove("hidden");
+  $("#chatInput").focus();
+}
+function clearReply() { chat.replyTo = null; $("#chatReplyCtx").classList.add("hidden"); }
+$("#chatReplyX").onclick = clearReply;
 function hideReactBar() { $("#reactBar").classList.add("hidden"); }
 function showReactBar(bw) {
   rxFor = bw.dataset.m;
   const bar = $("#reactBar");
   bar.innerHTML = REACTS.map((e) => `<button type="button" data-e="${e}">${e}</button>`).join("")
+    + `<button type="button" class="rrep" data-rep="1" aria-label="Reply">${icon("cmreply")}</button>`
     + (bw.classList.contains("me") ? `<button type="button" class="rdel" data-del="1" aria-label="Delete for everyone">${icon("trash")}</button>` : "");
   bar.classList.remove("hidden");
   const r = bw.getBoundingClientRect(), w = bar.offsetWidth;
@@ -2551,8 +2782,19 @@ chatBody.addEventListener("pointerdown", (e) => {
 });
 ["pointerup", "pointermove", "pointercancel", "scroll"].forEach((ev) => chatBody.addEventListener(ev, () => clearTimeout(lpTimer), true));
 chatBody.addEventListener("contextmenu", (e) => e.preventDefault());
+// swipe a message to the right to reply
+let swp = null;
+chatBody.addEventListener("touchstart", (e) => { const bw = e.target.closest(".bw"); swp = bw && e.touches.length === 1 ? { bw, x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }, { passive: true });
+chatBody.addEventListener("touchmove", (e) => {
+  if (!swp) return;
+  const dx = e.touches[0].clientX - swp.x, dy = Math.abs(e.touches[0].clientY - swp.y);
+  if (dy > 28) { swp = null; return; }
+  if (dx > 64) { const id = swp.bw.dataset.m; swp = null; clearTimeout(lpTimer); if (navigator.vibrate) navigator.vibrate(8); setReply(id); }
+}, { passive: true });
 chatBody.addEventListener("dblclick", (e) => { const bw = e.target.closest(".bw"); if (bw) reactTo(bw.dataset.m, "❤️"); });
 chatBody.addEventListener("click", (e) => {
+  const bq = e.target.closest(".bq.st");
+  if (bq) return openStoryRef(bq.dataset.story, bq.dataset.su);
   const v = e.target.closest(".vplay");
   if (v) return playVoice(v);
   const chip = e.target.closest(".rxc");
@@ -2570,6 +2812,7 @@ $("#reactBar").addEventListener("click", (e) => {
   if (!b) return;
   hideReactBar();
   if (b.dataset.del) return deleteMsg(rxFor);
+  if (b.dataset.rep) return setReply(rxFor);
   reactTo(rxFor, b.dataset.e);
 });
 document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#reactBar")) hideReactBar(); }, true);
@@ -2677,6 +2920,7 @@ async function startCall() {
 async function onCallInsert(p) {
   const row = p.new;
   if (!row || row.callee_id !== meId() || row.status !== "ringing") return;
+  if (cpGet(row.caller_id).c) return;   // calls muted for this person
   if (Date.now() - new Date(row.created_at).getTime() > 45000) return;
   if (call.state !== "idle") { sb.from("calls").update({ status: "busy" }).eq("id", row.id); return; }
   call.state = "incoming";
@@ -2846,9 +3090,12 @@ function startInbox() {
     .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, onMsgEvent)
     .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, refreshInboxSoon)
     .on("postgres_changes", { event: "*", schema: "public", table: "message_reactions" }, onReactEvent)
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "story_likes" }, (p) => { if (p.new && p.new.user_id !== meId()) { refreshActivity(); toast("Someone liked your story"); } })
     .subscribe((s) => { rtOK = s === "SUBSCRIBED"; });
   presCh = sb.channel("mixo-online", { config: { presence: { key: meId() } } });
-  presCh.on("presence", { event: "sync" }, () => { online = new Set(Object.keys(presCh.presenceState())); paintOnline(); if (typeof cxRenderRecent === "function") cxRenderRecent(); })
+  presCh.on("broadcast", { event: "mod" }, (m) => onMod(m.payload))
+      .on("presence", { event: "join" }, (j) => { if (R && R.isHost) { const bl = BL(); (j.newPresences || []).forEach((p) => { if (p.id && bl.has(p.id)) sendMod("block", p.id, true); }); } })
+      .on("presence", { event: "sync" }, () => { online = new Set(Object.keys(presCh.presenceState())); paintOnline(); if (typeof cxRenderRecent === "function") cxRenderRecent(); })
     .subscribe(async (s) => { if (s === "SUBSCRIBED") await presCh.track({ at: Date.now() }); });
   callCh = sb.channel("calls-" + meId())
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "calls" }, onCallInsert)
@@ -2923,7 +3170,6 @@ $("#actSheet").addEventListener("click", (e) => {
   else if (a === "block") isBlocked(c.uid) ? unblockUser(c.uid, user) : blockUserFlow(c.uid, user);
 });
 $("#cMore").onclick = () => openActions({ uid: $("#cFollow").dataset.uid, user: $("#cUser").textContent.replace("@", "") });
-$("#chatMore").onclick = () => openActions({ uid: chat.uid, user: (chat.user || {}).username });
 
 async function blockUserFlow(uid, user) {
   const ok = await confirmBox("Block @" + user + "?", "They can't message or follow you, and you won't see their posts. They aren't told.", "Block");
@@ -2992,7 +3238,7 @@ $("#setSheet").addEventListener("click", (e) => { if (e.target.id === "setSheet"
 $("#setBlocked").onclick = async () => {
   $("#setSheet").classList.add("hidden");
   const body = $("#blkBody");
-  body.innerHTML = '<p class="hint">Loading...</p>';
+  body.innerHTML = '<p class="hint"><i class="mx-spin"></i></p>';
   $("#blkSheet").classList.remove("hidden");
   const r = await sb.from("blocks").select("blocked_id").eq("blocker_id", meId());
   if (r.error) { body.innerHTML = `<p class="hint">${esc(safeErr(r.error))}</p>`; return; }
@@ -3039,13 +3285,17 @@ async function sharePost(id) {
   try {
     if (navigator.share) { await navigator.share({ title: "MIXO", text: p.text || "Watch this on MIXO", url }); return; }
   } catch (e) { if (e && e.name === "AbortError") return; }
-  try { await navigator.clipboard.writeText(url); toast("Link copied"); }
-  catch (e) {
-    const t = document.createElement("textarea");
-    t.value = url; document.body.appendChild(t); t.select();
-    try { document.execCommand("copy"); toast("Link copied"); } catch (e2) { toast("Couldn't copy the link."); }
-    t.remove();
-  }
+  copyLink(url);
+}
+async function copyLink(url) {
+  try { await navigator.clipboard.writeText(url); toast("Link copied"); return; } catch (e) {}
+  const t = document.createElement("textarea");
+  t.value = url; t.readOnly = true; t.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+  document.body.appendChild(t); t.focus(); t.select(); t.setSelectionRange(0, url.length);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) {}
+  t.remove();
+  toast(ok ? "Link copied" : "Couldn't copy the link.");
 }
 function openFromHash() {
   const m = location.hash.match(/^#post=(.+)$/);
@@ -3055,14 +3305,17 @@ function openFromHash() {
 }
 
 // ============ STORIES (status, last 24 hours) ============
-const ST = { groups: [], gi: 0, i: 0, raf: 0, t0: 0, dur: 5000 };
+let stPend = null;   // sound waiting to go on the next story you pick
+const ST = { groups: [], gi: 0, i: 0, raf: 0, t0: 0, dur: 5000, pAt: 0, liked: new Set() };
 const stSeen = () => { try { return JSON.parse(localStorage.getItem("mixoSeen") || "{}"); } catch (e) { return {}; } };
 function stFlash(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 2400); }
 async function loadStories() {
   const bar = $("#stBar");
-  if (!sb || !MIXO.user) { ST.groups = []; bar.innerHTML = ""; return; }
+  if (!sb || !MIXO.user) { ST.groups = []; bar.innerHTML = ""; paintStoryRings(); return; }
   const since = new Date(Date.now() - 864e5).toISOString();
-  const r = await sb.from("stories").select("id,user_id,media_url,kind,caption,created_at,profiles!user_id(username,display_name,avatar_url)").gte("created_at", since).order("created_at", { ascending: true });
+  const SCOLS = "id,user_id,media_url,kind,caption,created_at,profiles!user_id(username,display_name,avatar_url)";
+  let r = await sb.from("stories").select(SCOLS + ",sound_url,sound_vol,video_vol").gte("created_at", since).order("created_at", { ascending: true });
+  if (r.error) r = await sb.from("stories").select(SCOLS).gte("created_at", since).order("created_at", { ascending: true });
   const rows = r.error ? [] : r.data.filter((s) => !social.blocked.has(s.user_id));
   const by = new Map();
   rows.forEach((s) => {
@@ -3076,17 +3329,49 @@ async function loadStories() {
   const seen = stSeen(), pr = MIXO.profile || {};
   const ring = (g) => (g.items.some((s) => !seen[s.id]) ? "new" : "old");
   const mine = ST.groups.findIndex((g) => g.uid === me);
-  let h = `<div class="stb" data-i="${mine}"><div class="sr ${mine >= 0 ? ring(ST.groups[mine]) : "none"}"><div class="sa" data-uid="${esc(me)}"></div><button type="button" class="stplus" data-add="1" aria-label="Add story">+</button></div><span>Your story</span></div>`;
-  ST.groups.forEach((g, i) => { if (g.uid !== me) h += `<div class="stb" data-i="${i}"><div class="sr ${ring(g)}"><div class="sa" data-uid="${esc(g.uid)}"></div></div><span>${esc(g.user)}</span></div>`; });
+  let h = `<div class="stb" data-i="${mine}"><div class="sr ${mine >= 0 ? ring(ST.groups[mine]) : "none"}"><div class="sa" data-uid="${esc(me)}"></div><button type="button" class="stplus" data-add="1" aria-label="Add story">+</button></div></div>`;
+  ST.groups.forEach((g, i) => { if (g.uid !== me) h += `<div class="stb" data-i="${i}" aria-label="Story"><div class="sr ${ring(g)}"><div class="sa" data-uid="${esc(g.uid)}"></div></div></div>`; });
   bar.innerHTML = h;
   $$(".sa", bar).forEach((el) => { const g = ST.groups.find((x) => x.uid === el.dataset.uid); if (g) setAv(el, g.avatar, g.user); else setAv(el, pr.avatar_url, pr.username || "M"); });
+  paintStoryRings();
+  try {
+    const lk = await sb.from("story_likes").select("story_id").eq("user_id", me);
+    ST.liked = new Set(lk.error ? [] : (lk.data || []).map((x) => String(x.story_id)));
+  } catch (e) { ST.liked = new Set(); }
+  if (!$("#stView").classList.contains("hidden")) stPaintLike();
+  try {
+    if (!lowData()) {   // header only (a few KB), never the whole story video
+      ST.warm = ST.warm || []; ST.warmed = ST.warmed || new Set();
+      ST.groups.slice(0, 2).forEach((g) => { const s = g.items.find((x) => x.kind === "video"); if (s && !ST.warmed.has(s.id || s.media_url)) { ST.warmed.add(s.id || s.media_url); const p = document.createElement("video"); p.preload = "metadata"; p.muted = true; p.src = s.media_url; ST.warm.push(p); } });
+      ST.warm = ST.warm.slice(-2);
+    }
+  } catch (e) {}
 }
+
+// story ring around the profile picture (own profile + other people's profiles), like other apps
+function paintStoryRings() {
+  const seen = stSeen();
+  const set = (el, uid) => {
+    if (!el) return;
+    el.classList.remove("hasst", "new", "old"); delete el.dataset.gi;
+    const gi = uid ? ST.groups.findIndex((g) => g.uid === uid) : -1;
+    if (gi < 0) return;
+    el.classList.add("hasst", ST.groups[gi].items.some((s) => !seen[s.id]) ? "new" : "old");
+    el.dataset.gi = gi;
+  };
+  set($("#pAvatar"), meId());
+  set($("#cAvatar"), $("#cFollow").dataset.uid);
+}
+["#pAvatar", "#cAvatar"].forEach((sel) => $(sel).addEventListener("click", () => {
+  const el = $(sel);
+  if (el.classList.contains("hasst") && el.dataset.gi !== undefined) openStories(+el.dataset.gi);
+}));
 $("#stBar").addEventListener("click", (e) => {
-  if (e.target.closest("[data-add]")) return $("#stFile").click();
+  if (e.target.closest("[data-add]")) { stPend = null; return $("#stFile").click(); }
   const b = e.target.closest(".stb");
   if (!b) return;
   const i = +b.dataset.i;
-  if (i >= 0) openStories(i); else $("#stFile").click();
+  if (i >= 0) openStories(i); else { stPend = null; $("#stFile").click(); }
 });
 function openStories(gi) {
   const g = ST.groups[gi];
@@ -3097,8 +3382,19 @@ function openStories(gi) {
   $("#stView").classList.remove("hidden");
   stShow();
 }
+function stMixOff() { $$("#stvMedia video").forEach((o) => { const m = mxGet(o, false); if (m) m.setSound(""); }); }
+function stPreload() {
+  const g = ST.groups[ST.gi]; if (!g) return;
+  const n = g.items[ST.i + 1] || (ST.groups[ST.gi + 1] && ST.groups[ST.gi + 1].items[0]);
+  if (!n) return;
+  if (lowData()) return;
+  if (n.kind === "video") { const p = document.createElement("video"); p.preload = "metadata"; p.src = n.media_url; ST.pre = p; }
+  else { const im = new Image(); im.src = n.media_url; ST.pre = im; }
+}
 function stClose() {
+  stMixOff();
   cancelAnimationFrame(ST.raf);
+  ST.pAt = 0; $("#stvMsg").value = ""; $("#stvMsg").blur();
   $$("#stvMedia video").forEach((v) => v.pause());
   $("#stvMedia").innerHTML = "";
   $("#stView").classList.add("hidden");
@@ -3116,11 +3412,34 @@ function stShow() {
   $("#stvTime").textContent = ago(s.created_at);
   $("#stvDel").classList.toggle("hidden", g.uid !== MIXO.user.id);
   $("#stvCap").textContent = s.caption || "";
-  $("#stvMedia").innerHTML = s.kind === "video" ? `<video src="${esc(s.media_url)}" playsinline></video>` : `<img src="${esc(s.media_url)}" alt="">`;
+  ST.pAt = 0; $("#stvMsg").value = ""; stSyncSend();
+  $("#stvBar").classList.toggle("hidden", g.uid === MIXO.user.id);   // you can't like or message your own story
+  stPaintLike();
+  stMixOff();
+  const withSnd = s.kind === "video" && s.sound_url;
+  const media = $("#stvMedia");
+  media.innerHTML = "";
+  if (s.kind === "video") {   // one video element is reused for every story, so the phone keeps allowing sound and starts faster
+    const pv = ST.v || (ST.v = document.createElement("video"));
+    pv.playsInline = true; pv.setAttribute("playsinline", ""); pv.setAttribute("webkit-playsinline", ""); pv.preload = "auto"; pv.loop = false;
+    if (withSnd) pv.crossOrigin = "anonymous"; else pv.removeAttribute("crossorigin");
+    pv.muted = false; pv.src = s.media_url;
+    media.appendChild(pv);
+  } else media.innerHTML = `<img src="${esc(s.media_url)}" alt="">`;
   const v = $("#stvMedia video"), fill = $$("#stvProg i b")[ST.i];
+  if (v && withSnd) { const m = mxGet(v); m.setVols(mxClamp(s.sound_vol), mxClamp(s.video_vol, 0)); m.setSound(s.sound_url); }
+  stPreload();
   ST.t0 = performance.now();
-  if (v) { v.onended = stNext; v.play().catch(() => { v.muted = true; v.play().catch(() => {}); }); }
+  if (v) {
+    v.onended = stNext;
+    v.oncanplay = () => { if (!ST.pAt && v.paused) v.play().catch(() => {}); };
+    v.onerror = () => { stFlash("Couldn't play this story."); setTimeout(() => { if (ST.v === v && !$("#stView").classList.contains("hidden")) stNext(); }, 900); };
+    const go = () => v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+    go();
+    setTimeout(() => { if (v.paused && !ST.pAt && v.readyState >= 2) go(); }, 700);
+  }
   const tick = () => {
+    if (ST.pAt) { ST.raf = requestAnimationFrame(tick); return; }
     const p = v ? (v.duration ? v.currentTime / v.duration : 0) : (performance.now() - ST.t0) / ST.dur;
     fill.style.width = Math.min(100, p * 100) + "%";
     if (!v && p >= 1) return stNext();
@@ -3140,8 +3459,65 @@ function stPrev() {
   else if (ST.gi > 0) { ST.gi--; ST.i = 0; }
   stShow();
 }
-$("#stvNext").onclick = stNext;
-$("#stvPrev").onclick = stPrev;
+function stPause() { if (ST.pAt) return; ST.pAt = performance.now(); const v = $("#stvMedia video"); if (v) v.pause(); }
+function stResume() { if (!ST.pAt) return; ST.t0 += performance.now() - ST.pAt; ST.pAt = 0; const v = $("#stvMedia video"); if (v) v.play().catch(() => {}); }
+function stSyncSend() {}
+async function stShare(g) {
+  const url = location.href.split("#")[0] + "#u=" + encodeURIComponent(g.user);
+  stPause();
+  try {
+    if (navigator.share) { await navigator.share({ title: "MIXO", text: "Check out @" + g.user + " on MIXO", url }); return; }
+  } catch (e) { if (e && e.name === "AbortError") return; }
+  finally { if (document.activeElement !== $("#stvMsg")) stResume(); }
+  copyLink(url);
+}
+function stPaintLike() {
+  const g = ST.groups[ST.gi], s = g && g.items[ST.i]; if (!s) return;
+  const on = ST.liked.has(String(s.id));
+  $("#stvLike").classList.toggle("on", on); $("#stvLike").setAttribute("aria-pressed", on);
+}
+// like: the poster gets an Activity notification. Nobody sees a like count anywhere.
+$("#stvLike").onclick = async () => {
+  const g = ST.groups[ST.gi], s = g && g.items[ST.i]; if (!s || g.uid === MIXO.user.id) return;
+  const id = String(s.id), was = ST.liked.has(id), btn = $("#stvLike");
+  if (was) ST.liked.delete(id); else { ST.liked.add(id); btn.classList.remove("pop"); void btn.offsetWidth; btn.classList.add("pop"); if (navigator.vibrate) navigator.vibrate(8); }
+  stPaintLike();
+  const r = was ? await sb.from("story_likes").delete().eq("story_id", s.id).eq("user_id", MIXO.user.id)
+                : await sb.from("story_likes").insert({ story_id: s.id, user_id: MIXO.user.id });
+  if (r.error && !/duplicate|23505/i.test(r.error.message || "")) {
+    if (was) ST.liked.add(id); else ST.liked.delete(id);
+    stPaintLike();
+    stFlash(/does not exist|schema cache|could not find|story_likes/i.test(r.error.message || "") ? "Run mixo_story_likes.sql in Supabase first." : niceError(r.error.message));
+  }
+};
+// message the poster about their story (goes to the normal Inbox chat)
+$("#stvMsg").addEventListener("focus", stPause);
+$("#stvMsg").addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== $("#stvMsg")) stResume(); }, 120));
+$("#stvMsg").addEventListener("input", stSyncSend);
+$("#stvBar").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const g = ST.groups[ST.gi], text = $("#stvMsg").value.trim();
+  if (!g || g.uid === MIXO.user.id) return;
+  if (!text) return stShare(g);
+  $("#stvSend").disabled = true;
+  const { error } = await sb.rpc("send_message", { p_to: g.uid, p_body: encQuote("s", "story:" + g.items[ST.i].id, text), p_kind: "text" });
+  $("#stvSend").disabled = false;
+  if (error) return stFlash(inboxErr(error));
+  $("#stvMsg").value = ""; stSyncSend(); $("#stvMsg").blur();
+  stFlash("Sent");
+  refreshInboxSoon();
+});
+$("#stvAv").onclick = $("#stvName").onclick = () => { const g = ST.groups[ST.gi]; if (!g) return; const uid = g.uid; stClose(); openUserById(uid); };
+const stHold = { t: 0, on: false };
+["#stvPrev", "#stvNext"].forEach((sel) => {
+  const el = $(sel);
+  el.addEventListener("pointerdown", () => { stHold.on = false; clearTimeout(stHold.t); stHold.t = setTimeout(() => { stHold.on = true; stPause(); }, 200); });
+  const up = () => { clearTimeout(stHold.t); if (stHold.on) { if (document.activeElement !== $("#stvMsg")) stResume(); setTimeout(() => { stHold.on = false; }, 80); } };
+  ["pointerup", "pointercancel", "pointerleave"].forEach((ev) => el.addEventListener(ev, up));
+  el.addEventListener("contextmenu", (e) => e.preventDefault());
+});
+$("#stvNext").onclick = () => { if (!stHold.on) stNext(); };
+$("#stvPrev").onclick = () => { if (!stHold.on) stPrev(); };
 $("#stvX").onclick = stClose;
 $("#stvDel").onclick = async () => {
   const s = ST.groups[ST.gi].items[ST.i];
@@ -3164,16 +3540,21 @@ async function postStory(file) {
     let blob = file, ext = ((file.name || "").split(".").pop() || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "") || "mp4", type = file.type || "video/mp4";
     if (!isVid) { blob = await compressImage(file, 1080, 0.85); bucket = "avatars"; ext = "jpg"; type = "image/jpeg"; }
     path = MIXO.user.id + "/story-" + Date.now() + "." + ext;
-    const up = await sb.storage.from(bucket).upload(path, blob, { contentType: type });
+    const up = await sb.storage.from(bucket).upload(path, blob, { cacheControl: "31536000", contentType: type });
     if (up.error) throw up.error;
     const url = sb.storage.from(bucket).getPublicUrl(path).data.publicUrl;
-    const ins = await sb.from("stories").insert({ user_id: MIXO.user.id, media_url: url, kind: isVid ? "video" : "image" });
+    const srow = { user_id: MIXO.user.id, media_url: url, kind: isVid ? "video" : "image" };
+    let ins, soundLost = false;
+    if (isVid && file._sound) {
+      ins = await sb.from("stories").insert(Object.assign({}, srow, { sound_url: file._sound.url, sound_name: file._sound.name, sound_vol: 1, video_vol: file._vv != null ? file._vv : 0 }));
+      if (ins.error) { ins = await sb.from("stories").insert(srow); if (!ins.error) soundLost = true; }
+    } else ins = await sb.from("stories").insert(srow);
     if (ins.error) { await sb.storage.from(bucket).remove([path]); throw ins.error; }
-    stFlash("Story posted");
+    stFlash(soundLost ? "Posted without the sound. Run mixo_story_sound.sql in Supabase." : "Story posted");
     loadStories();
   } catch (err) { stFlash(/stories/i.test(err.message || "") ? "Run mixo_stories_and_post_options.sql in Supabase first." : niceError(err.message)); }
 }
-$("#stFile").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) { closeSound(); postStory(f); } };
+$("#stFile").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (f && stPend && /^video\//.test(f.type || "")) { f._sound = stPend; f._vv = 0; } stPend = null; if (f) { closeSound(); postStory(f); } };
 
 // ============ VIEWS (footprints) ============
 const viewedSet = new Set();
@@ -3220,7 +3601,7 @@ async function sendVideoReply(r, file) {
   toast("Posting video reply...");
   const ext = (file.name && file.name.split(".").pop().toLowerCase().replace(/[^a-z0-9]/g, "")) || (file.type.indexOf("mp4") > -1 ? "mp4" : "webm");
   const path = meId() + "/reply-" + Date.now() + "." + ext;
-  const up = await sb.storage.from("videos").upload(path, file, { contentType: file.type || "video/mp4" });
+  const up = await sb.storage.from("videos").upload(path, file, { cacheControl: "31536000", contentType: file.type || "video/mp4" });
   if (up.error) return toast("Couldn't upload that video.");
   const url = sb.storage.from("videos").getPublicUrl(path).data.publicUrl;
   const ins = await sb.from("post_comments").insert({ post_id: comId, body: "", parent_id: r.parent, video_url: url });
@@ -3240,22 +3621,23 @@ async function sendVideoReply(r, file) {
 let cUid = "", cTab = 0;
 async function loadCreatorProfile(uid) {
   const cols = "username,display_name,avatar_url,bio,country";
-  let r = await sb.from("profiles").select(cols + ",banner_url").eq("id", uid).maybeSingle();
+  let r = await sb.from("profiles").select(cols + ",banner_url,link").eq("id", uid).maybeSingle();
   if (r.error) r = await sb.from("profiles").select(cols).eq("id", uid).maybeSingle();
   if (r.error || !r.data || cUid !== uid) return;
   const p = r.data;
-  if (p.banner_url) { $("#cBannerImg").src = p.banner_url; $("#cBannerImg").classList.remove("hidden"); $("#cBanner").classList.add("custom"); }
+  paintBanner($("#cBannerImg"), p.banner_url);
   if (p.display_name || p.username) $("#cName").textContent = p.display_name || p.username;
   if (p.username) $("#cUser").textContent = "@" + p.username;
   setAv($("#cAvatar"), p.avatar_url, p.username);
-  $("#cBio").textContent = p.bio || "";
+  $("#cBio").innerHTML = md(p.bio || ""); trFresh($("#cBio"));
+  paintLink($("#cLink"), p.link);
   setLoc($("#cCountry"), p.country, "Not set");
 }
 async function loadCreatorPosts() {
   const g = $("#cGrid"), tab = cTab, uid = cUid;
   if (!uid || !sb) { g.innerHTML = ""; return; }
   const type = P_TYPES[tab];
-  g.innerHTML = '<div class="pempty">Loading...</div>';
+  g.innerHTML = '<div class="pempty"><i class="mx-spin"></i></div>';
   let list = [];
   try { list = await queryPosts((q) => q.eq("user_id", uid).eq("type", type).order("created_at", { ascending: false })); }
   catch (err) { if (tab === cTab && uid === cUid) g.innerHTML = `<div class="pempty">${esc(socialErr(err))}</div>`; return; }
@@ -3465,7 +3847,7 @@ function cxPass(m) {
   }
   if (f.scope === "country") {
     const p = MIXO.profile || {}, mine = p.real_country || p.country;
-    return !!m.c && m.c !== "Earth" && m.c === mine;
+    return !!m.c && m.c !== "Earth" && m.c !== "None" && m.c === mine;
   }
   return true;
 }
@@ -3525,14 +3907,14 @@ function cxDeckSync() {
   if (!same || !$("#cxDeck").children.length) cxRenderDeck();
 }
 function personCard(m, idx) {
-  const earth = !m.c || m.c === "Earth";
+  const earth = !m.c || m.c === "Earth" || m.c === "None";
   const passed = CX.passed.has(m.id);
   return `<article class="pc${passed ? " passed" : ""}" data-id="${esc(m.id)}" data-i="${idx}">
     <button type="button" class="pc-up" data-a="more" aria-label="More info">${svgI("up")}</button>
     <div class="pc-pic cx-ring fr" data-frame="${esc(m.f || "neon")}"><span class="cx-av">${m.a ? `<img src="${esc(m.a)}" alt="">` : esc((m.n || "?")[0].toUpperCase())}</span></div>
     <div class="pc-body">
       <div class="pc-name"><span>${esc(m.n || m.u || "User")}</span>${m.p ? crownHTML("in") : ""}</div>
-      <div class="pc-loc">${svgI(earth ? "globe" : "pin")}<span>${esc(earth ? "Worldwide" : m.c)}</span></div>
+      ${earth ? "" : `<div class="pc-loc">${svgI("pin")}<span>${esc(m.c)}</span></div>`}
       <div class="pc-chips">${(m.i || []).map(intChip).join("")}</div>
       <p class="pc-intro">${m.t ? "\u201c" + esc(m.t) + "\u201d" : ""}</p>
     </div>
@@ -3807,10 +4189,10 @@ function agoraLeave() {
 // ---------- RECENT (clock button, top right) ----------
 const agoTxt = (d) => { const a = ago(d); return a === "now" ? "just now" : /^\d+[mhd]$/.test(a) ? a + " ago" : a; };
 function recentRow(r) {
-  const p = r.p, name = p.display_name || p.username || "User", earth = !p.country || p.country === "Earth";
+  const p = r.p, name = p.display_name || p.username || "User", earth = !p.country || p.country === "Earth" || p.country === "None";
   const fol = social.following.has(r.id), on = online.has(r.id);
   return `<div class="rr" data-u="${esc(r.id)}"><div class="rr-top"><div class="rr-av"><div class="iav">${p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="">` : esc(name[0].toUpperCase())}</div>${on ? "<i></i>" : ""}</div>
-    <div class="rr-info"><b><span>${esc(name)}</span>${isPrem(p) ? crownHTML("in") : ""}</b><small>${svgI(earth ? "globe" : "pin")}${esc(earth ? "Worldwide" : p.country)} &middot; ${agoTxt(r.at)}</small></div></div>
+    <div class="rr-info"><b><span>${esc(name)}</span>${isPrem(p) ? crownHTML("in") : ""}</b><small>${earth ? "" : svgI("pin") + esc(p.country) + " &middot; "}${agoTxt(r.at)}</small></div></div>
     <div class="rr-act"><button type="button" data-a="msg">${svgI("chat")}Message</button><button type="button" data-a="fol" class="${fol ? "on" : ""}">${svgI(fol ? "check" : "userplus")}${fol ? "Following" : "Follow"}</button><button type="button" data-a="rep" class="rp">${icon("warn")}Report</button><button type="button" data-a="blk" class="bk">${icon("block")}Block</button></div></div>`;
 }
 function cxRenderRecent() {
@@ -3863,7 +4245,7 @@ async function openViewers() {
   if (!MIXO.user) return toast("Log in to see your viewers.");
   if (!CX.premium) return openPlans("views");
   const body = $("#viewersBody");
-  body.innerHTML = '<p class="hint">Loading...</p>';
+  body.innerHTML = '<p class="hint"><i class="mx-spin"></i></p>';
   $("#viewersSheet").classList.remove("hidden");
   const r = await sb.rpc("my_card_viewers");
   if (r.error) { body.innerHTML = `<p class="hint">${esc(/does not exist|schema cache|could not find/i.test(r.error.message || "") ? "Run mixo_connect2.sql in Supabase first." : niceError(r.error.message))}</p>`; return; }
@@ -3959,7 +4341,7 @@ function cdPaintCountry() {
   const real = (MIXO.profile || {}).real_country;
   $("#cdReal").textContent = real || "Not found yet";
   $('#cdCountry [data-v="real"]').disabled = !real;
-  if (!real) CD.country = "earth";
+  if (!real) CD.country = "none";
   $$("#cdCountry button").forEach((b) => b.classList.toggle("on", b.dataset.v === CD.country));
 }
 function cdTab(t) {
@@ -3970,7 +4352,7 @@ function cdTab(t) {
 function openCard() {
   if (!MIXO.user) return toast("Log in with your account to edit your card");
   const p = MIXO.profile || {}, c = cardOf(p);
-  CD = { int: c.int.slice(), look: c.look, frame: c.frame, country: p.country === "Earth" ? "earth" : "real", tab: "p" };
+  CD = { int: c.int.slice(), look: c.look, frame: c.frame, country: (p.country === "Earth" || p.country === "None") ? "none" : "real", tab: "p" };
   if (!CX.premium && (FRAMES.find((f) => f.id === CD.frame) || {}).premium) CD.frame = "neon";
   $("#cdName").value = p.display_name || "";
   $("#cdIntro").value = c.intro;
@@ -4035,7 +4417,7 @@ $("#cardForm").addEventListener("submit", async (e) => {
     const card = { int: CD.int, look: CD.look, intro: $("#cdIntro").value.trim().slice(0, 60), frame, lang: $("#cdLang").value };
     const upd = { display_name, connect_card: card };
     const real = (MIXO.profile || {}).real_country;
-    if (CD.country === "earth") upd.country = "Earth"; else if (real) upd.country = real;
+    if (CD.country === "none") upd.country = "None"; else if (real) upd.country = real;
     const { data, error } = await sb.from("profiles").update(upd).eq("id", meId()).select().single();
     if (error) throw error;
     MIXO.profile = data;
@@ -4091,6 +4473,61 @@ $("#plGo").onclick = () => {
 $("#cxPrem").onclick = () => openPlans();
 $("#cxUpgrade").onclick = () => openPlans("limit");
 
+
+// ============ CHAT MENU (three dots in a chat): report, block, mute messages, mute calls, pin to top ============
+function cpAll() { try { return JSON.parse(localStorage.getItem("mixo_cp") || "{}") || {}; } catch (e) { return {}; } }
+function cpGet(uid) { return cpAll()[uid] || {}; }
+function cpSet(uid, k, v) { const all = cpAll(), o = all[uid] || {}; if (v) o[k] = 1; else delete o[k]; if (Object.keys(o).length) all[uid] = o; else delete all[uid]; try { localStorage.setItem("mixo_cp", JSON.stringify(all)); } catch (e) {} }
+let cpCtx = null;
+function cpPaint() {
+  if (!cpCtx) return;
+  const s = cpGet(cpCtx.uid), blocked = isBlocked(cpCtx.uid), user = cpCtx.user || "user";
+  const tg = (k, on) => `<button type="button" class="tgl ${on ? "on" : ""}" data-t="${k}" role="switch" aria-checked="${!!on}"></button>`;
+  $("#cpBody").innerHTML = `
+    <button type="button" class="cprow" data-a="report">${ni("flag")}<i class="cpv"></i><span>Report</span>${ni("chev", "cpc")}</button>
+    <button type="button" class="cprow red" data-a="block">${ni("block")}<i class="cpv"></i><span>${blocked ? "Unblock" : "Block"}</span>${ni("chev", "cpc")}</button>
+    <div class="cprow" data-r="m">${ni("mutechat")}<i class="cpv"></i><span>Mute messages</span>${tg("m", s.m)}</div>
+    <div class="cprow" data-r="c">${ni("mutecall")}<i class="cpv"></i><span>Mute calls</span>${tg("c", s.c)}</div>
+    <div class="cprow" data-r="p">${ni("pinpush")}<i class="cpv"></i><span>Pin to top</span>${tg("p", s.p)}</div>
+    <button type="button" class="cprow cancel" data-a="x"><span>Cancel</span></button>`;
+}
+function openChatMenu() {
+  if (!MIXO.user || !sb) return toast("Log in with a real account first.");
+  if (!chat.uid || chat.uid === meId()) return;
+  cpCtx = { uid: chat.uid, user: (chat.user || {}).username };
+  cpPaint();
+  $("#cpSheet").classList.remove("hidden");
+}
+$("#chatMore").onclick = openChatMenu;
+$("#cpSheet").addEventListener("click", (e) => {
+  const sh = $("#cpSheet");
+  if (e.target === sh) return sh.classList.add("hidden");
+  const c = cpCtx; if (!c) return;
+  const t = e.target.closest("[data-t]"), row = e.target.closest("[data-r]");
+  if (t || row) {
+    const k = (t || row).dataset.t || row.dataset.r, on = !cpGet(c.uid)[k];
+    cpSet(c.uid, k, on); cpPaint(); renderInbox();
+    toast(({ m: on ? "Messages muted" : "Messages unmuted", c: on ? "Calls muted" : "Calls unmuted", p: on ? "Pinned to top" : "Unpinned" })[k]);
+    return;
+  }
+  const b = e.target.closest("[data-a]"); if (!b) return;
+  sh.classList.add("hidden");
+  const user = c.user || "user";
+  if (b.dataset.a === "report") openReport({ uid: c.uid, user, type: "user", id: c.uid });
+  else if (b.dataset.a === "block") isBlocked(c.uid) ? unblockUser(c.uid, user) : blockUserFlow(c.uid, user);
+});
+
+// ============ open the story you replied to ============
+function openStoryRef(id, uid) {
+  let gi = -1, ii = 0;
+  if (id) ST.groups.forEach((g, i) => g.items.forEach((s, k) => { if (String(s.id) === String(id)) { gi = i; ii = k; } }));
+  if (gi < 0 && uid) { gi = ST.groups.findIndex((g) => g.uid === uid); ii = 0; }
+  if (gi < 0) return toast("That story isn't available anymore.");
+  ST.gi = gi; ST.i = ii; pauseAll();
+  $("#stView").classList.remove("hidden");
+  stShow();
+}
+
 // ============ SETTINGS: all the pages behind the Settings screen ============
 const LS = { get: (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
 const sErr = (e) => { const m = (e && e.message) || ""; return /does not exist|schema cache|could not find|column|policy/i.test(m) ? "Run mixo_settings.sql in Supabase first." : m || "Something went wrong."; };
@@ -4103,11 +4540,14 @@ $("#setBtn").onclick = openSettings;
 $("#stBack").onclick = () => $("#settingsPg").classList.add("hidden");
 $("#subBack").onclick = () => $("#setSub").classList.add("hidden");
 $("#stLogout").onclick = () => $("#logoutBtn").onclick();
-function sub(title, html, mount) {
+function sub(title, html, mount, ico, cls) {
+  const pg = $("#setSub");
+  pg.className = "stpg nsub " + (cls || "");
   $("#subTitle").textContent = title;
+  $("#subLogo").innerHTML = ni(ico || "user");
   $("#subBody").innerHTML = html;
-  $("#setSub").classList.remove("hidden");
-  $("#setSub").scrollTop = 0;
+  pg.classList.remove("hidden");
+  pg.scrollTop = 0;
   if (mount) mount($("#subBody"));
 }
 const toggleHTML = (id, on, label, note) => `<div class="strow"><div>${label}${note ? `<small>${note}</small>` : ""}</div><button type="button" class="tgl ${on ? "on" : ""}" id="${id}" aria-label="${label}"></button></div>`;
@@ -4134,31 +4574,79 @@ async function permAsk(n) {
     else if ("Notification" in window) await Notification.requestPermission();
   } catch (e) {}
 }
-PG.security = () => sub("Security And Permissions", `
-  <div class="scard"><h4>Change password</h4>
-    <input class="sin" id="pwNew" type="password" placeholder="New password" autocomplete="new-password">
-    <input class="sin" id="pwNew2" type="password" placeholder="Repeat new password" autocomplete="new-password">
-    <button type="button" class="pbtn main" id="pwSave">Update password</button><p class="stmsg" id="pwMsg"></p></div>
-  <div class="scard"><h4>Permissions</h4><div id="permList"></div></div>
-  <div class="scard"><h4>Devices</h4><button type="button" class="pbtn line" id="outAll">Log out of all devices</button></div>
-  <div class="scard"><button type="button" class="pbtn danger" id="delAcc">Delete my account</button></div>`, (b) => {
+// ===== new look for every settings page =====
+const NIC = {
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/><circle cx="12" cy="16" r="1.2"/>',
+  shieldlock: '<path d="M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6z"/><rect x="9" y="10.5" width="6" height="5" rx="1"/><path d="M10.2 10.5V9.2a1.8 1.8 0 0 1 3.6 0v1.3"/>',
+  shield: '<path d="M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6z"/><path d="M9 12l2.2 2.2L15.5 10"/>',
+  shielduser: '<path d="M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6z"/><circle cx="12" cy="10" r="2.3"/><path d="M8 16c.6-2 2.2-2.8 4-2.8s3.4.8 4 2.8"/>',
+  datasave: '<path d="M12 4v10M8 10.5l4 4 4-4"/><path d="M5 15v3.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V15"/>',
+  leaf: '<path d="M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6z"/><path d="M9 15c0-4 3-6 6-6 0 4-2 6-6 6zM9 15l3-3"/>',
+  camera: '<path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/>',
+  pin: '<path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/>',
+  bell: '<path d="M6 17v-6a6 6 0 0 1 12 0v6l1.5 2h-15z"/><path d="M10 21h4"/>',
+  user: '<circle cx="12" cy="8" r="3.6"/><path d="M5 20c0-4 3.2-6 7-6s7 2 7 6"/>',
+  users: '<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.4"/><path d="M3 19c0-3.4 2.7-5 6-5s6 1.6 6 5M15.5 14.3c3 0 5.5 1.3 5.5 4.7"/>',
+  block: '<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>',
+  chat: '<path d="M4 5h16v11H11l-4 4v-4H4z"/><path d="M8 10.5h8"/>',
+  help: '<path d="M4 5h16v11H11l-4 4v-4H4z"/><path d="M10 9.5a2 2 0 1 1 3 1.7c-.7.4-1 .8-1 1.5M12 14.5v.2"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
+  trash: '<path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13M10 11v6M14 11v6"/>',
+  db: '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3 3 7 3s7-1.3 7-3v-6"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.4"/>',
+  play: '<path d="M8 5v14l11-7z" fill="currentColor"/>',
+  history: '<path d="M4 12a8 8 0 1 0 2.5-5.8L4 8.5M4 4v4.5h4.5M12 8v4.5l3 2"/>',
+  download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+  broom: '<path d="M14 3l5 5-6 6-5-5zM8 9l-4 8 3 3 8-4"/>',
+  flag: '<path d="M6 21V4M6 5h11l-2 4 2 4H6"/>',
+  mutechat: '<path d="M4 5h16v11H11l-4 4v-4H4z"/><path d="M3 3l18 18"/>',
+  mutecall: '<path d="M5 4l3-1 2 5-2 1.5a11 11 0 0 0 5.5 5.5L15 13l5 2-1 3a2 2 0 0 1-2 1A14 14 0 0 1 4 6a2 2 0 0 1 1-2z"/><path d="M16 3l5 5M21 3l-5 5"/>',
+  pinpush: '<path d="M9 3h6l-1 6 3 3v2H7v-2l3-3zM12 14v7"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
+  chev: '<path d="M9 5l7 7-7 7"/>',
+  login: '<path d="M10 5H6a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h4M14 8l4 4-4 4M18 12H9"/>',
+};
+NIC.logout = '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 8l-4 4 4 4M6 12h10"/>';
+NIC.userplus = '<circle cx="10" cy="8" r="3.6"/><path d="M3.5 20c.6-3.6 3.2-5.6 6.5-5.6s5.9 2 6.5 5.6M19 7v6M16 10h6"/>';
+const ni = (n, c = "") => `<svg class="ni ${c}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NIC[n] || ""}</svg>`;
+const nTgl = (id, on, attrs = "") => `<button type="button" class="tgl ${on ? "on" : ""}" id="${id}" ${attrs} role="switch" aria-checked="${!!on}"></button>`;
+const nEmpty = (t = "Nothing here yet.") => `<div class="nempty"><div class="nbell">${ni("bell")}<i></i><i></i><i></i></div><b>${t}</b></div>`;
+
+// ----- Security And Permissions (no ring around the logo) -----
+PG.security = () => sub("Security and Permissions", `
+  <div class="ncard"><div class="nhd">${ni("lock")}<b>Change password</b></div>
+    <label class="nin">${ni("lock")}<input id="pwOld" type="password" placeholder="Old password" autocomplete="current-password"></label>
+    <label class="nin">${ni("lock")}<input id="pwNew" type="password" placeholder="New password" autocomplete="new-password"></label>
+    <button type="button" class="nbig" id="pwSave">Update password</button><p class="stmsg" id="pwMsg"></p></div>
+  <div class="ncard"><div class="nhd">${ni("shield")}<b>Permissions</b></div><div id="permList"></div></div>
+  <div class="ncard"><div class="nhd">${ni("users")}<b>Devices</b></div><button type="button" class="nline" id="outAll">Log out of all devices</button></div>
+  <div class="ncard"><button type="button" class="nline danger" id="delAcc">Delete my account</button></div>`, () => {
+  const ICO = { camera: "camera", microphone: "mic", geolocation: "pin", notifications: "bell" };
   const paint = async () => {
-    const names = { granted: "Allowed", denied: "Blocked", prompt: "Not asked yet", unknown: "Unknown" };
     let html = "";
-    for (const [k, label] of PERMS) { const s = await permState(k); html += `<div class="strow"><div>${label}<small>${names[s] || "Unknown"}</small></div>${s === "granted" ? "" : `<button type="button" class="pbtn line" style="width:auto;margin:0;padding:8px 16px" data-perm="${k}">Allow</button>`}</div>`; }
+    for (const [k, label] of PERMS) { const s = await permState(k); html += `<div class="nrow">${ni(ICO[k])}<span>${label}</span>${nTgl("pm-" + k, s === "granted", `data-perm="${k}"`)}</div>`; }
     $("#permList").innerHTML = html;
   };
   paint();
-  $("#permList").onclick = async (e) => { const p = e.target.closest("[data-perm]"); if (p) { await permAsk(p.dataset.perm); paint(); } };
+  $("#permList").onclick = async (e) => {
+    const t = e.target.closest("[data-perm]"); if (!t) return;
+    if (t.classList.contains("on")) return toast("To turn this off, use your phone's Settings for this app or browser.");
+    await permAsk(t.dataset.perm); paint();
+  };
   $("#pwSave").onclick = async () => {
-    const a = $("#pwNew").value, c = $("#pwNew2").value, m = $("#pwMsg");
+    const o = $("#pwOld").value, a = $("#pwNew").value, m = $("#pwMsg");
+    m.style.color = "#ff9db0";
+    if (!o) return (m.textContent = "Type your old password.");
     if (a.length < 6) return (m.textContent = "Use at least 6 characters.");
-    if (a !== c) return (m.textContent = "The two passwords don't match.");
+    if (a === o) return (m.textContent = "The new password must be different.");
     m.textContent = "...";
+    const chk = await sb.auth.signInWithPassword({ email: MIXO.user.email, password: o });
+    if (chk.error) return (m.textContent = "Your old password is wrong.");
     const r = await sb.auth.updateUser({ password: a });
     if (r.error) return (m.textContent = r.error.message);
-    sb.rpc("log_account", { p_event: "Changed password" });
-    $("#pwNew").value = $("#pwNew2").value = ""; m.style.color = "#7fe0a0"; m.textContent = "Password updated.";
+    sb.rpc("log_account", { p_event: "Changed password" }); logLocal("Changed password");
+    $("#pwOld").value = $("#pwNew").value = ""; m.style.color = "#7fe0a0"; m.textContent = "Password updated.";
   };
   $("#outAll").onclick = async () => {
     if (!(await confirmBox("Log out everywhere?", "You'll be logged out on every phone and browser.", "Log out"))) return;
@@ -4167,7 +4655,7 @@ PG.security = () => sub("Security And Permissions", `
     location.reload();
   };
   $("#delAcc").onclick = () => $("#setDelete").onclick();
-});
+}, "shieldlock");
 
 // ----- Share Profile: unique link + unique QR code -----
 PG.share = () => {
@@ -4182,6 +4670,22 @@ PG.share = () => {
     $("#shShare").onclick = async () => { try { if (navigator.share) await navigator.share({ title: "MIXO", text: "Follow me on MIXO", url: link }); else { await navigator.clipboard.writeText(link); toast("Link copied"); } } catch (e) {} };
   });
 };
+function closeOverlays() {
+  ["#comSheet", "#viewSheet", "#listSheet", "#actSheet"].forEach((s) => $(s).classList.add("hidden"));
+  try { if (typeof closeVidCard === "function") closeVidCard(); } catch (e) {}
+}
+async function openUserById(id) {
+  if (!id || !sb) return;
+  closeOverlays();
+  if (id === meId()) return go("profile");
+  let p = inbox.profiles.get(id);
+  if (!p || p.bio === undefined) {
+    const r = await sb.from("profiles").select("id,username,display_name,avatar_url,bio,country").eq("id", id).maybeSingle();
+    if (!r.data) return toast("That profile doesn't exist.");
+    p = r.data; inbox.profiles.set(id, p);
+  }
+  openCreator({ uid: p.id, user: p.username, name: p.display_name || p.username, avatar: p.avatar_url, bio: p.bio || "", country: p.country || "", profile: { following: 0, followers: 0, likes: 0 } });
+}
 async function openUserByName(name) {
   const r = await sb.from("profiles").select("id,username,display_name,avatar_url,bio,country").eq("username", name).maybeSingle();
   if (!r.data) return toast("That profile doesn't exist.");
@@ -4198,45 +4702,98 @@ function openFromHash() {
 }
 
 // ----- Private Account -----
-PG.private = () => sub("Private Account", `<div class="scard">${toggleHTML("prvT", !!(MIXO.profile || {}).is_private, "Private account")}<p>When your account is private, only people who follow you can see your videos, topics and photos. Everyone else sees that the account is private.</p></div>`, () => {
+PG.private = () => sub("Private account", `<div class="ncard glow"><div class="nrow big">${ni("lock", "lg")}<i class="nvr"></i><span>Private account</span>${nTgl("prvT", !!(MIXO.profile || {}).is_private)}</div><hr class="nhr"><p class="ntxt">When your account is private, only people who follow you can see your videos, topics and photos. Everyone else sees that the account is private.</p></div>`, () => {
   $("#prvT").onclick = async () => {
     const on = !$("#prvT").classList.contains("on");
     if (await saveProfile({ is_private: on })) $("#prvT").classList.toggle("on", on);
   };
-});
+}, "lock");
 
 // ----- Activity Center: watch history + account history -----
-PG.activity = () => sub("Activity Center", `<div class="sseg"><button type="button" class="on" data-t="w">Watch History</button><button type="button" data-t="a">Account History</button></div><div id="actBody2"></div>`, () => {
+let devModel = "";
+try { if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) navigator.userAgentData.getHighEntropyValues(["model", "platformVersion"]).then((h) => { devModel = h.model || ""; }).catch(() => {}); } catch (e) {}
+const devName = () => {
+  const u = navigator.userAgent;
+  const iosV = (u.match(/OS (\d+)[_\d]*/) || [])[1], andV = (u.match(/Android (\d+)/) || [])[1];
+  const os = /iPhone/.test(u) ? "iPhone" + (iosV ? " · iOS " + iosV : "") : /iPad/.test(u) ? "iPad" + (iosV ? " · iPadOS " + iosV : "") : /Android/.test(u) ? (devModel || "Android phone") + (andV ? " · Android " + andV : "") : /Windows/.test(u) ? "Windows PC" : /Mac/.test(u) ? "Mac" : /Linux/.test(u) ? "Linux PC" : "Device";
+  const br = /CriOS|Chrome/.test(u) ? "Chrome" : /FxiOS|Firefox/.test(u) ? "Firefox" : /EdgiOS|Edg\//.test(u) ? "Edge" : /Safari/.test(u) ? "Safari" : "Browser";
+  return os + " · " + br;
+};
+// where the person is: city and country (exact place if location is allowed, otherwise from the network)
+let placeCache = LS.get("mixo_place", "");
+async function findPlace() {
+  try {
+    const pos = await getPosition();
+    const r = await fetch("https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=" + pos.coords.latitude + "&longitude=" + pos.coords.longitude + "&localityLanguage=en");
+    const j = await r.json();
+    const p = [j.locality || j.city, j.principalSubdivision, j.countryName].filter(Boolean);
+    if (p.length) return p.filter((x, i) => p.indexOf(x) === i).join(", ");
+  } catch (e) {}
+  try {
+    const r = await fetch("https://ipapi.co/json/");
+    const j = await r.json();
+    const p = [j.city, j.region, j.country_name].filter(Boolean);
+    if (p.length) return p.filter((x, i) => p.indexOf(x) === i).join(", ");
+  } catch (e) {}
+  return "";
+}
+async function logLocal(e, quick) {
+  const id = meId(); if (!id) return;
+  const entry = { e, d: devName(), l: placeCache, n: (MIXO.profile || {}).username || "", u: id, t: Date.now() };
+  const save = () => { const l = LS.get("mixo_hist", []); l.unshift(entry); LS.set("mixo_hist", l.slice(0, 100)); };
+  if (quick) { save(); return; }
+  const p = await Promise.race([findPlace(), new Promise((r) => setTimeout(() => r(""), 6000))]);
+  if (p) { placeCache = p; LS.set("mixo_place", p); entry.l = p; }
+  save();
+}
+PG.activity = () => sub("Activity center", `<div class="nseg"><button type="button" class="on" data-t="w">${ni("play")}<span>Watch history</span></button><button type="button" data-t="a">${ni("history")}<span>Account history</span></button></div><div id="actBody2"></div>`, () => {
   const show = async (t) => {
-    $$(".sseg button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
+    $$(".nseg button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
     const box = $("#actBody2");
-    box.innerHTML = '<p class="stp">...</p>';
+    box.innerHTML = '<p class="stp c">...</p>';
     if (t === "w") {
+      const me = meId();
+      const local = LS.get("mixo_watch_" + me, []);
       const r = await sb.from("watch_history").select("post_id,watched_at").order("watched_at", { ascending: false }).limit(60);
-      if (r.error) return (box.innerHTML = `<p class="stp">${esc(sErr(r.error))}</p>`);
-      if (!r.data.length) return (box.innerHTML = '<p class="stp">Nothing here yet.</p>');
-      const ids = r.data.map((x) => x.post_id);
+      const srv = r.error ? [] : r.data.map((x) => ({ id: String(x.post_id), t: +new Date(x.watched_at) }));
+      const seen = new Set(), all = [...srv, ...local].sort((a, b) => b.t - a.t).filter((x) => !seen.has(x.id) && seen.add(x.id)).slice(0, 60);
+      if (!all.length) return (box.innerHTML = nEmpty());
+      const ids = all.map((x) => x.id);
       let list = [];
       try { list = await queryPosts((q) => q.in("id", ids)); } catch (e) {}
+      list = list.filter((p) => p.type === "video" || p.img);
       list.sort((a, b) => ids.indexOf(String(a.id)) - ids.indexOf(String(b.id)));
-      box.innerHTML = '<button type="button" class="pbtn danger" id="clrW" style="width:100%;margin-bottom:12px">Clear history</button><div class="pgrid">' + list.filter((p) => p.type === "video" || p.img).map(videoTile).join("") + "</div>";
-      $("#clrW").onclick = async () => { await sb.rpc("clear_watch"); show("w"); };
+      if (!list.length) return (box.innerHTML = nEmpty());
+      box.innerHTML = '<button type="button" class="nline danger" id="clrW">Clear watch history</button><div class="pgrid">' + list.map(videoTile).join("") + "</div>";
+      $("#clrW").onclick = async () => {
+        if (!(await confirmBox("Clear watch history?", "Your watch history will be deleted.", "Clear"))) return;
+        await sb.rpc("clear_watch"); LS.set("mixo_watch_" + me, []); logWatchSeen.clear(); toast("Watch history cleared"); show("w");
+      };
     } else {
+      const me = meId();
+      const keep = /^(Logged in|Logged out|Signed up)/;
+      const loc = LS.get("mixo_hist", []).filter((x) => x.u === me && keep.test(x.e)).map((x) => ({ e: x.e, d: x.d, l: x.l, t: x.t }));
       const r = await sb.from("account_history").select("event,detail,created_at").order("created_at", { ascending: false }).limit(100);
-      if (r.error) return (box.innerHTML = `<p class="stp">${esc(sErr(r.error))}</p>`);
-      box.innerHTML = r.data.length ? r.data.map((x) => `<div class="hrow">${esc(x.event)}${x.detail ? " " + esc(x.detail) : ""}<small>${esc(new Date(x.created_at).toLocaleString())}</small></div>`).join("") : '<p class="stp">Nothing here yet.</p>';
+      const srv = r.error ? [] : r.data.filter((x) => keep.test(x.event)).map((x) => ({ e: x.event, d: "Another device", l: "", t: +new Date(x.created_at) }))
+        .filter((s) => !loc.some((l) => Math.abs(l.t - s.t) < 90000 && s.e.slice(0, 6) === l.e.slice(0, 6)));
+      const all = [...loc, ...srv].sort((a, b) => b.t - a.t);
+      const IC = { "Logged in": "login", "Logged out": "logout", "Signed up": "userplus" };
+      box.innerHTML = all.length ? '<div class="alist">' + all.map((x) => { const k = x.e.match(keep)[0]; return `<div class="aev ${k.replace(" ", "")}"><i class="aic">${ni(IC[k])}</i><div class="atx"><b>${k}</b><span>${esc(x.d || "")}</span>${x.l ? `<em>${ni("pin")}${esc(x.l)}</em>` : ""}</div><small>${esc(new Date(x.t).toLocaleDateString([], { month: "short", day: "numeric" }))}<br>${esc(new Date(x.t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</small></div>`; }).join("") + "</div>" : nEmpty();
     }
   };
-  $(".sseg").onclick = (e) => { const b = e.target.closest("button"); if (b) show(b.dataset.t); };
-  $("#actBody2").onclick = (e) => { const t = e.target.closest(".pt"); if (!t) return; const p = postCache.get(String(t.dataset.id)); if (p) openVideo(p.img); };
+  $(".nseg").onclick = (e) => { const b = e.target.closest("button"); if (b) show(b.dataset.t); };
+  $("#actBody2").onclick = (e) => { const t = e.target.closest(".pt"); if (!t) return; openVidCard(t.dataset.id, gridIds("#actBody2 .pt")); };
   show("w");
-});
+}, "history");
+
+
 const logWatchSeen = new Set();
 function logWatch(id) {
   id = String(id);
   const p = postCache.get(id);
   if (!sb || !MIXO.user || !p || p.uid === meId() || (p.type && p.type !== "video") || logWatchSeen.has(id)) return;
   logWatchSeen.add(id);
+  { const k = "mixo_watch_" + meId(), l = LS.get(k, []).filter((x) => x.id !== id); l.unshift({ id, t: Date.now() }); LS.set(k, l.slice(0, 100)); }
   sb.rpc("log_watch", { p_post: id });
 }
 { const _rv = recordView; recordView = function (id) { logWatch(id); return _rv(id); }; }
@@ -4244,40 +4801,57 @@ function logWatch(id) {
 // ----- Audience Control -----
 PG.audience = () => {
   const p = MIXO.profile || {};
-  const opts = (k, cur) => [["everyone", "Everyone"], ["following", "People I follow"], ["nobody", "No one"]].map(([v, t]) => `<button type="button" class="sopt ${cur === v ? "on" : ""}" data-k="${k}" data-v="${v}">${t}</button>`).join("");
-  sub("Audience Control", `<div class="scard"><h4>Who can message you</h4>${opts("dm_privacy", p.dm_privacy || "everyone")}</div><div class="scard"><h4>Who can comment on your posts</h4>${opts("comment_privacy", p.comment_privacy || "everyone")}</div>`, (b) => {
+  const IC = { everyone: "users", following: "user", nobody: "block" };
+  const opts = (k, cur) => [["everyone", "Everyone"], ["following", "People I follow"], ["nobody", "No one"]].map(([v, t]) => `<button type="button" class="nopt ${cur === v ? "on" : ""}" data-k="${k}" data-v="${v}">${ni(IC[v])}<span>${t}</span>${ni("check", "ck")}</button>`).join("");
+  sub("Audience control", `<div class="ncard"><div class="nhd">${ni("chat")}<b>Who can message you</b></div>${opts("dm_privacy", p.dm_privacy || "everyone")}</div><div class="ncard"><div class="nhd">${ni("chat")}<b>Who can comment on your posts</b></div>${opts("comment_privacy", p.comment_privacy || "everyone")}</div>`, (b) => {
     b.onclick = async (e) => {
-      const o = e.target.closest(".sopt");
+      const o = e.target.closest(".nopt");
       if (!o) return;
-      if (await saveProfile({ [o.dataset.k]: o.dataset.v })) $$(`.sopt[data-k="${o.dataset.k}"]`).forEach((x) => x.classList.toggle("on", x === o));
+      if (await saveProfile({ [o.dataset.k]: o.dataset.v })) $$(`.nopt[data-k="${o.dataset.k}"]`).forEach((x) => x.classList.toggle("on", x === o));
     };
-  });
+  }, "shielduser");
 };
 
 // ----- Free Up Space -----
-PG.space = () => sub("Free Up Space", `<div class="scard"><h4>Storage used</h4><p id="spUse">...</p><button type="button" class="pbtn main" id="spClear">Clear cache</button><p class="stmsg" id="spMsg" style="color:#7fe0a0"></p></div><p class="stp">Clearing the cache removes temporary files like downloaded thumbnails. You stay logged in and keep your posts and messages.</p>`, () => {
+const fmtMB = (b) => b >= 1073741824 ? (b / 1073741824).toFixed(2) + " GB" : (b / 1048576).toFixed(1) + " MB";
+// bytes downloaded since the app opened (only counts files the browser reports sizes for)
+const NETB = { n: 0 };
+try { new PerformanceObserver((l) => l.getEntries().forEach((e) => { NETB.n += e.transferSize || e.encodedBodySize || 0; })).observe({ type: "resource", buffered: true }); } catch (e) {}
+PG.space = () => sub("Free up space", `<div class="ncard">
+  <div class="sptiles"><div class="sptile">${ni("db")}<b id="spUse">...</b><span>Saved here</span></div><div class="sptile">${ni("datasave")}<b id="spNet">...</b><span>This session</span></div></div>
+  <button type="button" class="nbig wide" id="spClear">${ni("trash")}<span>Clear cache</span></button><p class="stmsg" id="spMsg" style="color:#7fe0a0"></p></div>
+  <div class="ninfo">${ni("info", "ring")}<p>Clearing the cache removes temporary files like downloaded thumbnails. You stay logged in and keep your posts and messages.</p></div>`, () => {
   const paint = async () => {
-    try { const e = await navigator.storage.estimate(); $("#spUse").textContent = (e.usage / 1048576).toFixed(1) + " MB"; } catch (er) { $("#spUse").textContent = "Unknown"; }
+    try { const e = await navigator.storage.estimate(); $("#spUse").textContent = fmtMB(e.usage || 0); } catch (er) { $("#spUse").textContent = "Unknown"; }
+    $("#spNet").textContent = NETB.n ? fmtMB(NETB.n) : "Not available";
   };
   paint();
   $("#spClear").onclick = async () => {
     let before = 0;
     try { before = (await navigator.storage.estimate()).usage; } catch (e) {}
     try { if (window.caches) for (const k of await caches.keys()) await caches.delete(k); } catch (e) {}
-    try { sessionStorage.clear(); signed.clear(); } catch (e) {}
+    try { sessionStorage.clear(); signed.clear(); MXBUF.clear(); } catch (e) {}
     await paint();
     let after = before;
     try { after = (await navigator.storage.estimate()).usage; } catch (e) {}
-    $("#spMsg").textContent = "Cleared " + (Math.max(0, before - after) / 1048576).toFixed(1) + " MB";
+    const freed = Math.max(0, before - after);
+    $("#spMsg").textContent = freed ? "Cleared " + fmtMB(freed) : "Cache cleared";
   };
-});
+}, "trash", "space");
 
 // ----- Save Data -----
 const dsOn = () => LS.get("mixo_ds", false);
 function dsApply() { document.documentElement.classList.toggle("datasaver", dsOn()); if (dsOn()) $$("video").forEach((v) => { v.preload = "none"; }); }
-PG.data = () => sub("Save Data", `<div class="scard">${toggleHTML("dsT", dsOn(), "Data saver", "Videos load only when you watch them")}<p>Uses less mobile data. Videos wait until you play them and previews load more slowly.</p></div>`, () => {
-  $("#dsT").onclick = () => { LS.set("mixo_ds", !dsOn()); $("#dsT").classList.toggle("on", dsOn()); dsApply(); };
-});
+PG.data = () => sub("Save data", `<div class="ncard glow">
+  <div class="nrow big">${ni("datasave", "lg")}<i class="nvr"></i><span id="dsState">${dsOn() ? "Save data is on" : "Save data is off"}</span>${nTgl("dsT", dsOn())}</div>
+  <hr class="nhr"><p class="ntxt">Uses less mobile data while you scroll and watch.</p></div>
+  <div class="ncard"><div class="nlist">
+    <div class="nli">${ni("play")}<p><b>Videos wait for you</b>Nothing downloads until you press play.</p></div>
+    <div class="nli">${ni("history")}<p><b>No background loading</b>The next video and story are not fetched ahead of time.</p></div>
+    <div class="nli">${ni("info")}<p><b>Lighter previews</b>Thumbnails may load a little slower.</p></div>
+  </div></div>`, () => {
+  $("#dsT").onclick = () => { LS.set("mixo_ds", !dsOn()); $("#dsT").classList.toggle("on", dsOn()); $("#dsState").textContent = dsOn() ? "Save data is on" : "Save data is off"; dsApply(); };
+}, "datasave");
 new MutationObserver((ms) => { if (!dsOn()) return; ms.forEach((m) => m.addedNodes.forEach((n) => { if (n.nodeType === 1) { if (n.tagName === "VIDEO") n.preload = "none"; n.querySelectorAll && n.querySelectorAll("video").forEach((v) => { v.preload = "none"; }); } })); }).observe(document.body, { childList: true, subtree: true });
 dsApply();
 
@@ -4291,8 +4865,9 @@ const FAQ = [
   ["How do I make my account private?", "Settings > Private Account. Only people who follow you will see your posts."],
   ["How do I delete my account?", "Settings > Security And Permissions > Delete my account. This cannot be undone."],
 ];
-PG.help = () => sub("Help Center", `<div class="scard"><h4>Frequently asked questions</h4>${FAQ.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join("")}</div>
-  <div class="scard"><h4>Contact us</h4><textarea class="sin" id="supTxt" rows="4" maxlength="1500" placeholder="Describe your problem"></textarea><button type="button" class="pbtn main" id="supSend">Send message</button><p class="stmsg" id="supMsg"></p></div>`, () => {
+// ----- Help Center -----
+PG.help = () => sub("Help center", `<div class="ncard glow"><div class="nhd"><b>Frequently asked questions</b></div>${FAQ.map(([q, a]) => `<details class="nfaq"><summary>${q}</summary><p>${a}</p></details>`).join("")}</div>
+  <div class="ncard glow"><div class="nhd"><b>Contact us</b></div><textarea class="nta" id="supTxt" rows="3" maxlength="1500" placeholder="Describe your problem"></textarea><button type="button" class="nbig hot" id="supSend">Send message</button><p class="stmsg" id="supMsg"></p></div>`, () => {
   $("#supSend").onclick = async () => {
     const t = $("#supTxt").value.trim(), m = $("#supMsg");
     if (!t) return;
@@ -4300,13 +4875,13 @@ PG.help = () => sub("Help Center", `<div class="scard"><h4>Frequently asked ques
     if (r.error) { m.style.color = "#ff9db0"; return (m.textContent = sErr(r.error)); }
     $("#supTxt").value = ""; m.style.color = "#7fe0a0"; m.textContent = "Thanks! We'll look into it.";
   };
-});
+}, "help");
 
 // ----- Terms And Policies -----
-PG.terms = () => sub("Terms And Policies", `<div class="scard">
-  <details open><summary>Terms of Service</summary><p>By using MIXO you agree to these terms. You must be at least 13 years old. You are responsible for your account and everything you post. Don't post anything illegal, hateful, sexual involving minors, violent, or that infringes someone else's rights. You keep ownership of your content and give MIXO permission to show it in the app. We may remove content or accounts that break these rules. The app is provided as is and features may change.</p></details>
-  <details><summary>Privacy Policy</summary><p>We store the information you give us (email, username, profile, posts, comments, messages) and basic usage like which videos you watch, so the app can work. Your country is detected from your location only to show it on your profile; we don't keep your coordinates. You can make your account private, block people, download your data and delete your account at any time in Settings. We don't sell your personal data.</p></details>
-  <details><summary>Community Guidelines</summary><p>Be kind. No bullying, threats or harassment. No nudity or sexual content. No spam, scams or fake accounts. Don't share other people's private information. Report anything that breaks these rules with the three-dot menu so we can review it.</p></details></div>`);
+PG.terms = () => sub("Terms and policies", `<div class="ncard glow big">
+  <details class="nfaq open" open><summary>Terms of Service</summary><p>By using MIXO you agree to these terms. You must be at least 13 years old. You are responsible for your account and everything you post. Don't post anything illegal, hateful, sexual involving minors, violent, or that infringes someone else's rights. You keep ownership of your content and give MIXO permission to show it in the app. We may remove content or accounts that break these rules. The app is provided as is and features may change.</p></details>
+  <details class="nfaq open" open><summary>Privacy Policy</summary><p>We store the information you give us (email, username, profile, posts, comments, messages) and basic usage like which videos you watch, so the app can work. Your country is detected from your location only to show it on your profile; we don't keep your coordinates. You can make your account private, block people, download your data and delete your account at any time in Settings. We don't sell your personal data.</p></details>
+  <details class="nfaq open" open><summary>Community Guidelines</summary><p>Be kind. No bullying, threats or harassment. No nudity or sexual content. No spam, scams or fake accounts. Don't share other people's private information. Report anything that breaks these rules with the three-dot menu so we can review it.</p></details></div>`, null, "help");
 
 // ----- Privacy Center -----
 async function exportData() {
@@ -4317,20 +4892,24 @@ async function exportData() {
   if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === "AbortError") return; } }
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "mixo-data.json"; document.body.appendChild(a); a.click(); a.remove();
 }
-PG.privacy = () => sub("Privacy Center", `<button type="button" class="srow" data-go="blk"><svg class="ic"><use href="#i-block"/></svg><span>Blocked accounts</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
-  <button type="button" class="srow" data-go="aud"><svg class="ic"><use href="#s-people"/></svg><span>Audience Control</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
-  <button type="button" class="srow" data-go="exp"><svg class="ic"><use href="#s-download"/></svg><span>Download my data</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
-  <button type="button" class="srow" data-go="clr"><svg class="ic"><use href="#s-broom"/></svg><span>Clear watch history</span><svg class="ic chev"><use href="#s-chev"/></svg></button>`, (b) => {
-  b.onclick = async (e) => {
-    const r = e.target.closest("[data-go]");
-    if (!r) return;
-    const g = r.dataset.go;
-    if (g === "blk") $("#setBlocked").onclick();
-    else if (g === "aud") PG.audience();
-    else if (g === "exp") { toast("Preparing your data..."); await exportData(); }
-    else if (g === "clr" && (await confirmBox("Clear history?", "Your watch history will be deleted.", "Clear"))) { await sb.rpc("clear_watch"); logWatchSeen.clear(); }
-  };
-});
+PG.privacy = () => {
+  const nb = social.blocked ? social.blocked.size : 0;
+  sub("Privacy center", `<button type="button" class="npill" data-go="blk">${ni("block", "c1")}<span>Blocked accounts</span>${ni("chev")}</button>
+  <button type="button" class="npill" data-go="aud">${ni("users", "c2")}<span>Audience Control</span>${ni("chev")}</button>
+  <button type="button" class="npill" data-go="exp">${ni("download", "c3")}<span>Download my data</span>${ni("chev")}</button>
+  <button type="button" class="npill" data-go="clr">${ni("broom", "c4")}<span>Clear watch history</span>${ni("chev")}</button>
+  <button type="button" class="ncard center" data-go="blk" style="margin-top:34px"><b>Blocked accounts</b><span>${nb ? nb + (nb === 1 ? " blocked account" : " blocked accounts") + ". Tap to manage." : "You haven't blocked anyone."}</span></button>`, (b) => {
+    b.onclick = async (e) => {
+      const r = e.target.closest("[data-go]");
+      if (!r) return;
+      const g = r.dataset.go;
+      if (g === "blk") $("#setBlocked").onclick();
+      else if (g === "aud") PG.audience();
+      else if (g === "exp") { toast("Preparing your data..."); await exportData(); }
+      else if (g === "clr" && (await confirmBox("Clear history?", "Your watch history will be deleted.", "Clear"))) { await sb.rpc("clear_watch"); LS.set("mixo_watch_" + meId(), []); logWatchSeen.clear(); toast("Watch history cleared"); }
+    };
+  }, "lock");
+};
 
 // ----- Switch Account -----
 async function saveAcct() {
@@ -4371,7 +4950,7 @@ PG.switch = () => {
 let lastUid = null;
 setInterval(() => {
   const id = MIXO.user && MIXO.user.id;
-  if (id && id !== lastUid) { lastUid = id; saveAcct(); if (!sessionStorage.getItem("mixo_login_" + id)) { sessionStorage.setItem("mixo_login_" + id, "1"); sb.rpc("log_account", { p_event: "Logged in" }); } }
+  if (id && id !== lastUid) { lastUid = id; saveAcct(); if (!sessionStorage.getItem("mixo_login_" + id)) { sessionStorage.setItem("mixo_login_" + id, "1"); { const ev = window.__signedUp ? "Signed up" : "Logged in"; window.__signedUp = false; sb.rpc("log_account", { p_event: ev }); logLocal(ev); } } }
   if (!id) lastUid = null;
 }, 1500);
 
@@ -4400,11 +4979,12 @@ function trApply(root) {
     ["placeholder", "aria-label", "title"].forEach((a) => {
       const cur = el.getAttribute(a);
       if (cur === null) return;
-      const key = "data-en-" + a;
+      const key = "data-en-" + a, okey = "data-tr-" + a;
       let en = el.getAttribute(key);
-      if (en === null || trVal(en) !== cur) { en = cur; el.setAttribute(key, en); }
+      if (en === null || el.getAttribute(okey) !== cur) { en = cur; el.setAttribute(key, en); }   // new text written by the app = new English original
       const out = trVal(en);
       if (out !== cur) el.setAttribute(a, out);
+      el.setAttribute(okey, out);
     });
   });
 }
@@ -4415,12 +4995,1144 @@ function setLang(c) {
 }
 let trTimer = 0;
 new MutationObserver(() => { if (LANG === "en") return; clearTimeout(trTimer); trTimer = setTimeout(() => trApply(document.body), 60); }).observe(document.body, { childList: true, subtree: true, characterData: true });
-PG.language = () => sub("Language", `<div class="scard">${LANGS.map(([c, n]) => `<button type="button" class="sopt ${LANG === c ? "on" : ""}" data-c="${c}">${n}</button>`).join("")}</div>`, (b) => {
-  b.onclick = (e) => { const o = e.target.closest(".sopt"); if (!o) return; setLang(o.dataset.c); $$(".sopt", b).forEach((x) => x.classList.toggle("on", x === o)); };
-});
+const FLAGS = {
+  en: '<rect width="34" height="24" fill="#fff"/><rect y="0.00" width="34" height="1.85" fill="#b22234"/><rect y="3.69" width="34" height="1.85" fill="#b22234"/><rect y="7.38" width="34" height="1.85" fill="#b22234"/><rect y="11.08" width="34" height="1.85" fill="#b22234"/><rect y="14.77" width="34" height="1.85" fill="#b22234"/><rect y="18.46" width="34" height="1.85" fill="#b22234"/><rect y="22.15" width="34" height="1.85" fill="#b22234"/><rect width="15" height="12.92" fill="#3c3b6e"/><circle cx="2.2" cy="2.2" r=".55" fill="#fff"/><circle cx="5.1" cy="2.2" r=".55" fill="#fff"/><circle cx="8.0" cy="2.2" r=".55" fill="#fff"/><circle cx="10.9" cy="2.2" r=".55" fill="#fff"/><circle cx="13.8" cy="2.2" r=".55" fill="#fff"/><circle cx="2.2" cy="5.1" r=".55" fill="#fff"/><circle cx="5.1" cy="5.1" r=".55" fill="#fff"/><circle cx="8.0" cy="5.1" r=".55" fill="#fff"/><circle cx="10.9" cy="5.1" r=".55" fill="#fff"/><circle cx="13.8" cy="5.1" r=".55" fill="#fff"/><circle cx="2.2" cy="8.0" r=".55" fill="#fff"/><circle cx="5.1" cy="8.0" r=".55" fill="#fff"/><circle cx="8.0" cy="8.0" r=".55" fill="#fff"/><circle cx="10.9" cy="8.0" r=".55" fill="#fff"/><circle cx="13.8" cy="8.0" r=".55" fill="#fff"/><circle cx="2.2" cy="10.9" r=".55" fill="#fff"/><circle cx="5.1" cy="10.9" r=".55" fill="#fff"/><circle cx="8.0" cy="10.9" r=".55" fill="#fff"/><circle cx="10.9" cy="10.9" r=".55" fill="#fff"/><circle cx="13.8" cy="10.9" r=".55" fill="#fff"/>',
+  es: '<rect width="34" height="24" fill="#c60b1e"/><rect y="6" width="34" height="12" fill="#ffc400"/>',
+  fr: '<rect width="34" height="24" fill="#fff"/><rect width="11.4" height="24" fill="#0055a4"/><rect x="22.6" width="11.4" height="24" fill="#ef4135"/>',
+  pt: '<rect width="34" height="24" fill="#ff0000"/><rect width="13.6" height="24" fill="#046a38"/><circle cx="13.6" cy="12" r="4.4" fill="#ffd500"/>',
+  de: '<rect width="34" height="8" fill="#000"/><rect y="8" width="34" height="8" fill="#dd0000"/><rect y="16" width="34" height="8" fill="#ffce00"/>',
+  ar: '<rect width="34" height="24" fill="#006c35"/><path d="M8 9h18M10 12h14M9 17h16" stroke="#fff" stroke-width="1.6" stroke-linecap="round" fill="none"/>',
+};
+PG.language = () => sub("Language", `<div class="ncard glow">${LANGS.map(([c, n]) => `<button type="button" class="nopt ${LANG === c ? "on" : ""}" data-c="${c}"><svg class="flg" viewBox="0 0 34 24">${FLAGS[c] || ""}</svg><span>${n}</span>${ni("check", "ck")}</button>`).join("")}</div>`, (b) => {
+  b.insertAdjacentHTML("beforeend", `<div class="ncard trcard"><div class="nrow big"><div class="nstat"><b>Translate posts and comments</b><span>Shows everything in your language. Tap See original to switch back.</span></div>${nTgl("trAuto", trAutoOn())}</div></div>`);
+  $("#trAuto").onclick = () => { const on = !$("#trAuto").classList.contains("on"); $("#trAuto").classList.toggle("on", on); LS.set("mixo_trauto", on); trReset(); };
+  b.onclick = (e) => { const o = e.target.closest(".nopt"); if (!o) return; setLang(o.dataset.c); trReset(); $$(".nopt", b).forEach((x) => x.classList.toggle("on", x === o)); };
+}, "globe");
+
+// ---------- translate what people write (posts, topics, comments, bios, stories) with "See original" ----------
+const trAutoOn = () => LS.get("mixo_trauto", true) !== false;
+const TRC = LS.get("mixo_trc", {});
+let trQ = 0;
+async function trFetch(text, tl) {
+  const key = tl + "|" + text;
+  if (TRC[key]) return TRC[key];
+  const r = await fetch("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=" + tl + "&dt=t&q=" + encodeURIComponent(text.slice(0, 900)));
+  const j = await r.json();
+  const out = { t: (j[0] || []).map((x) => x[0]).join(""), s: j[2] || "" };
+  TRC[key] = out;
+  const ks = Object.keys(TRC); if (ks.length > 250) delete TRC[ks[0]];
+  LS.set("mixo_trc", TRC);
+  return out;
+}
+const TR_SEL = ".cap, .topic p, .cmt p, #pBio, #cBio, #stvCap";
+const trOrig = new WeakMap();
+async function trElement(el) {
+  if (!trAutoOn() || el.dataset.trd === "1") return;
+  const text = (trOrig.get(el) || { txt: el.textContent }).txt.trim();
+  if (text.length < 3 || !/\p{L}/u.test(text) || el.classList.contains("hint")) return;
+  el.dataset.trd = "1";
+  while (trQ >= 3) await new Promise((r) => setTimeout(r, 250));
+  trQ++;
+  try {
+    const res = await trFetch(text, LANG);
+    if (!res.t || res.s === LANG || res.t.trim() === text) return;
+    trOrig.set(el, { html: el.innerHTML, txt: text, tr: res.t });
+    el.innerHTML = md(res.t);
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "trtog"; b.textContent = "See original";
+    b.onclick = (e) => {
+      e.stopPropagation();
+      const o = trOrig.get(el), showing = b.textContent === "See original";
+      el.innerHTML = showing ? o.html : md(o.tr);
+      b.textContent = showing ? "See translation" : "See original";
+    };
+    el.after(b);
+  } catch (e) { el.dataset.trd = ""; } finally { trQ--; }
+}
+const trIo = "IntersectionObserver" in window ? new IntersectionObserver((es) => es.forEach((en) => { if (en.isIntersecting) { trIo.unobserve(en.target); trElement(en.target); } })) : null;
+function trScan(root) {
+  if (!trIo) return;
+  const list = root.matches && root.matches(TR_SEL) ? [root] : [];
+  if (root.querySelectorAll) root.querySelectorAll(TR_SEL).forEach((x) => list.push(x));
+  list.forEach((x) => { if (x.dataset.trd !== "1" && x.dataset.tro !== "1") { x.dataset.tro = "1"; trIo.observe(x); } });
+}
+new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => { if (n.nodeType === 1) trScan(n); }))).observe(document.body, { childList: true, subtree: true });
+trScan(document.body);
+function trReset() {
+  $$(".trtog").forEach((b) => b.remove());
+  $$("[data-trd]").forEach((x) => { const o = trOrig.get(x); if (o) x.innerHTML = o.html; x.dataset.trd = ""; x.dataset.tro = ""; trScan(x); });
+}
+
 if (LANG !== "en") { document.documentElement.lang = LANG; trApply(document.body); }
 
 $("#settingsPg").addEventListener("click", (e) => {
   const r = e.target.closest("[data-pg]");
   if (r && PG[r.dataset.pg]) PG[r.dataset.pg]();
 });
+
+// ============ NO INTERNET CONNECTION SCREEN ============
+(function () {
+  const el = $("#offline"), btn = $("#offRetry");
+  let since = 0, cd = 8, tick = 0, busy = false;
+  const t12 = (d) => new Date(d).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const kind = () => { const c = navigator.connection; if (!c) return "Unknown"; return c.type === "wifi" ? "Wi-Fi" : c.type === "cellular" ? "Mobile data" : (c.effectiveType || "").toUpperCase() || "Unknown"; };
+  function paint() {
+    const mins = Math.max(0, Math.round((Date.now() - since) / 60000));
+    $("#offSince").textContent = t12(since) + (mins ? " (" + mins + " min ago)" : " (just now)");
+    $("#offNet").textContent = "No network found";
+    $("#offKind").textContent = kind();
+    $("#offAuto").textContent = busy ? "Checking..." : "Trying again in " + cd + "s";
+  }
+  const show = () => {
+    if (el.classList.contains("hidden")) { since = Date.now(); cd = 8; el.classList.remove("hidden"); try { pauseAll(); } catch (e) {} clearInterval(tick); tick = setInterval(loop, 1000); }
+    paint();
+  };
+  const hide = () => { el.classList.add("hidden"); clearInterval(tick); };
+  // Only "no network at all" counts (mobile data / Wi-Fi off, airplane mode).
+  // A slow or weak signal never shows this screen.
+  async function reachable() { return navigator.onLine; }
+  async function recover() {
+    hide(); toast("You're back online");
+    if (sb && MIXO.user) { try { renderFeed(); loadStories(); refreshInbox(); } catch (e) {} }
+  }
+  async function check(manual) {
+    if (busy) return; busy = true; paint();
+    if (manual) btn.textContent = "...";
+    const ok = await reachable();
+    busy = false; btn.textContent = "RETRY"; cd = 8;
+    if (ok) return recover();
+    if (manual) { el.classList.remove("shake"); void el.offsetWidth; el.classList.add("shake"); }
+    paint();
+  }
+  function loop() { if (busy) return; cd--; if (cd <= 0) return check(false); paint(); }
+  window.addEventListener("offline", show);
+  window.addEventListener("online", () => { if (!el.classList.contains("hidden")) check(false); });
+  btn.addEventListener("click", () => check(true));
+  $("#offReload").addEventListener("click", () => location.reload());
+  // phones sometimes miss the offline event: look every 20 seconds while the app is open
+  setInterval(() => { if (el.classList.contains("hidden") && !document.hidden && !navigator.onLine) show(); }, 5000);
+  if (!navigator.onLine) show();
+})();
+
+// ---------- save egress: thumbnails and pictures load only when they are about to be seen ----------
+const tileIo = "IntersectionObserver" in window ? new IntersectionObserver((es) => es.forEach((en) => {
+  if (!en.isIntersecting) return;
+  const v = en.target;
+  tileIo.unobserve(v);
+  if (v.dataset.src) { v.src = v.dataset.src; v.removeAttribute("data-src"); }
+}), { rootMargin: "400px" }) : null;
+function lazyTile(v) {
+  if (!tileIo || v.dataset.lazy || !v.matches(".pt video, video.athumb, .snt video")) return;
+  const s = v.getAttribute("src");
+  if (!s || /^(blob|data):/.test(s)) return;
+  v.dataset.lazy = "1"; v.dataset.src = s; v.removeAttribute("src"); v.preload = "none";
+  tileIo.observe(v);
+}
+function lazyPics(root) {
+  const list = root.tagName === "IMG" ? [root] : (root.querySelectorAll ? root.querySelectorAll("img") : []);
+  list.forEach((im) => { if (!im.dataset.eager && !im.getAttribute("loading")) { im.loading = "lazy"; im.decoding = "async"; } });
+}
+new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => {
+  if (n.nodeType !== 1) return;
+  if (n.tagName === "VIDEO") lazyTile(n); else if (n.querySelectorAll) n.querySelectorAll("video").forEach(lazyTile);
+  lazyPics(n);
+}))).observe(document.body, { childList: true, subtree: true });
+
+
+// the home feed only plays while the Home page is open
+document.addEventListener("play", (e) => {
+  const v = e.target;
+  if (v && v.matches && v.matches("#feed video.vid") && (!$("#home").classList.contains("on") || document.querySelector("#lvHub:not(.hidden),#lvSetup:not(.hidden),#lvRoom:not(.hidden)"))) v.pause();
+}, true);
+
+function trFresh(el) {
+  const n = el && el.nextElementSibling;
+  if (n && n.classList.contains("trtog")) n.remove();
+  if (el) { el.dataset.trd = ""; el.dataset.tro = ""; if (typeof trScan === "function" && typeof trIo !== "undefined") trScan(el); }
+}
+
+/* MIXO patch: load AFTER app.js */
+(() => {
+  const ic = (id, c = "ic") => `<svg class="${c}"><use href="#${id}"/></svg>`;
+  const meKey = (k) => k + "_" + (typeof meId === "function" ? meId() : "guest");
+
+  // ---------- 1. Faster videos ----------
+  try { if (sb && sb.supabaseUrl) { const l = document.createElement("link"); l.rel = "preconnect"; l.href = sb.supabaseUrl; l.crossOrigin = ""; document.head.appendChild(l); } } catch (e) {}
+  const feed = $("#feed");
+  let wt;
+  const warm = () => {
+    if (typeof hardSaver === "function" && hardSaver()) return;
+    const clips = [...feed.querySelectorAll(".clip")];
+    const a = clips.findIndex((c) => { const r = c.getBoundingClientRect(); return r.bottom > r.height * 0.4; });
+    [a, a + 1, a + 2].forEach((i) => { const v = clips[i] && clips[i].querySelector("video.vid"); if (v && v.preload !== "auto") v.preload = "auto"; });
+  };
+  feed.addEventListener("scroll", () => { clearTimeout(wt); wt = setTimeout(warm, 60); }, { passive: true });
+  const buf = (e, on) => { const c = e.target.closest && e.target.closest(".clip"); if (c && e.target.tagName === "VIDEO") c.classList.toggle("buf", on); };
+  ["waiting", "loadstart", "stalled"].forEach((n) => feed.addEventListener(n, (e) => buf(e, true), true));
+  ["playing", "canplay", "loadeddata"].forEach((n) => feed.addEventListener(n, (e) => buf(e, false), true));
+
+  // ---------- 2. Loading overlay for login / sign up ----------
+  const lo = document.createElement("div");
+  lo.id = "authLoad"; lo.className = "hidden";
+  lo.innerHTML = '<div class="al-box"><i class="al-spin"></i><b id="alTxt">Signing you in...</b><small>Just a moment</small></div>';
+  document.body.appendChild(lo);
+  const _handleAuth = handleAuth;
+  handleAuth = async function (id, form) {
+    const msg = { login: "Signing you in...", signup: "Creating your account...", forgot: "Sending reset link..." }[id] || "Please wait...";
+    $("#alTxt").textContent = msg; lo.classList.remove("hidden");
+    const b = $(".btn", form); if (b) b.classList.add("busy");
+    try { await _handleAuth(id, form); } finally { lo.classList.add("hidden"); if (b) b.classList.remove("busy"); }
+  };
+
+  // ---------- 3. Interests (pick 5+) and feed ranking ----------
+  const INT = {
+    gaming: ["gaming", "game", "gamer", "fortnite", "minecraft", "roblox", "xbox", "ps5", "esports"],
+    music: ["music", "song", "singer", "beat", "rap", "afrobeat", "dj", "guitar", "cover"],
+    adventures: ["adventure", "hike", "hiking", "camping", "climb", "explore", "outdoor"],
+    movies: ["movie", "film", "cinema", "series", "netflix", "actor", "trailer"],
+    sports: ["sport", "football", "soccer", "basketball", "nba", "goal", "match", "gym"],
+    fitness: ["fitness", "workout", "gym", "abs", "training", "health", "yoga"],
+    travel: ["travel", "trip", "vacation", "flight", "tourist", "holiday"],
+    food: ["food", "foodie", "eat", "restaurant", "snack", "recipe"],
+    art: ["art", "drawing", "paint", "sketch", "design", "artist"],
+    tech: ["tech", "coding", "code", "ai", "phone", "gadget", "software", "app"],
+    books: ["book", "books", "reading", "novel", "author", "study"],
+    anime: ["anime", "manga", "naruto", "onepiece", "otaku", "cosplay"],
+    fashion: ["fashion", "outfit", "style", "ootd", "wear", "makeup", "beauty"],
+    pets: ["pet", "dog", "cat", "puppy", "kitten", "animals"],
+    photography: ["photo", "photography", "camera", "portrait", "shoot"],
+    cars: ["car", "cars", "auto", "drift", "supercar", "engine"],
+    comedy: ["comedy", "funny", "joke", "meme", "skit", "lol"],
+    dance: ["dance", "dancing", "choreo", "tiktokdance", "moves"],
+    science: ["science", "space", "physics", "nature", "experiment", "nasa"],
+    languages: ["language", "english", "learn", "spanish", "french", "accent"],
+    business: ["business", "money", "hustle", "entrepreneur", "startup", "invest"],
+    cooking: ["cooking", "cook", "chef", "baking", "kitchen", "meal"],
+    nature: ["nature", "forest", "ocean", "garden", "wildlife", "sunset"],
+    spirituality: ["faith", "prayer", "god", "meditation", "mindset", "peace"]
+  };
+  const cap = (s) => s[0].toUpperCase() + s.slice(1);
+  const getInts = () => LS.get(meKey("mixo_ints"), []);
+  const textOf = (v) => ((v.caption || v.text || "") + " " + ((v.tags && v.tags.join && v.tags.join(" ")) || "")).toLowerCase();
+  const score = (v, ints) => {
+    const t = textOf(v), tags = (t.match(/#[\p{L}\p{N}_]+/gu) || []).map((x) => x.slice(1));
+    const words = new Set(t.replace(/[^\p{L}\p{N}_\s]/gu, " ").split(/\s+/));
+    let s = 0;
+    ints.forEach((k) => (INT[k] || []).forEach((kw) => { if (tags.includes(kw) || tags.includes(k)) s += 3; else if (words.has(kw)) s += 1; }));
+    return s;
+  };
+  const rankFeed = () => {
+    const ints = getInts();
+    if (!ints.length || !Array.isArray(videos) || !videos.length) return;
+    const sc = new Map(videos.map((v) => [String(v.id), score(v, ints)]));
+    if (![...sc.values()].some((n) => n > 0)) return; // nothing matches yet: keep the normal feed
+    const idx = new Map(videos.map((v, i) => [String(v.id), i]));
+    videos.sort((a, b) => (sc.get(String(b.id)) - sc.get(String(a.id))) || (idx.get(String(a.id)) - idx.get(String(b.id))));
+    const nodes = videos.map((v) => feed.querySelector(`.clip[data-id="${CSS.escape(String(v.id))}"]`)).filter(Boolean);
+    if (nodes.length) { nodes.forEach((n) => feed.appendChild(n)); feed.scrollTop = 0; }
+  };
+  const _renderFeed = renderFeed;
+  renderFeed = async function () { await _renderFeed.apply(this, arguments); try { rankFeed(); } catch (e) {} };
+
+  const ip = document.createElement("div");
+  ip.id = "intPick"; ip.className = "hidden";
+  document.body.appendChild(ip);
+  function showInterests(fromSettings) {
+    const sel = new Set(getInts());
+    ip.innerHTML = `<div class="ip-in"><h2>What do you like?</h2><p>Pick at least 5. Your feed will be built around them.</p>
+      <div class="ip-grid">${Object.keys(INT).map((k) => `<button type="button" class="ip-chip${sel.has(k) ? " on" : ""}" data-k="${k}">${ic("x-" + k, "x")}<span>${cap(k)}</span></button>`).join("")}</div></div>
+      <div class="ip-foot"><button type="button" class="btn ip-go" disabled>Pick 5 more</button></div>`;
+    ip.classList.remove("hidden");
+    const go = $(".ip-go", ip);
+    const upd = () => { const n = sel.size; go.disabled = n < 5; go.textContent = n < 5 ? `Pick ${5 - n} more` : `Continue (${n} picked)`; };
+    upd();
+    ip.onclick = (e) => {
+      const c = e.target.closest(".ip-chip");
+      if (c) { const k = c.dataset.k; sel.has(k) ? sel.delete(k) : sel.add(k); c.classList.toggle("on", sel.has(k)); upd(); return; }
+      if (e.target.closest(".ip-go") && sel.size >= 5) {
+        LS.set(meKey("mixo_ints"), [...sel]);
+        try { sb.auth.updateUser({ data: { interests: [...sel] } }); } catch (er) {}
+        ip.classList.add("hidden"); renderFeed(); toast("Your feed is ready");
+      }
+    };
+  }
+  window.mixoPickInterests = showInterests;
+  const _enter = enterApp;
+  enterApp = function () {
+    _enter.apply(this, arguments);
+    setTimeout(maybeInts, 600);
+  };
+  let intShown = false;
+  function maybeInts() {
+    if (intShown || !MIXO.user || $("#app").classList.contains("hidden")) return;
+    if (!(Date.now() - new Date(MIXO.user.created_at || 0).getTime() < 24 * 3600e3)) return;   // only right after creating an account, never on sign in
+    const md = (MIXO.user.user_metadata || {}).interests;
+    if (!getInts().length && Array.isArray(md) && md.length >= 5) LS.set(meKey("mixo_ints"), md);
+    if (getInts().length >= 5) return;
+    intShown = true; showInterests();
+  }
+  setInterval(maybeInts, 1500);
+
+  // ---------- 4. Free up space ----------
+  const sizeLS = () => { let n = 0; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); n += (k.length + (localStorage.getItem(k) || "").length) * 2; } } catch (e) {} return n; };
+  PG.space = () => sub("Free up space", `<div class="ncard">
+    <div class="sp-bar"><i id="spFill"></i></div><p class="sp-sub" id="spSub">Checking...</p>
+    <div class="sptiles"><div class="sptile"><b id="spUse">...</b><span>Used by MIXO</span></div><div class="sptile"><b id="spLs">...</b><span>Saved settings</span></div></div>
+    <button type="button" class="nbig wide" id="spClear">${ic("i-trash")}<span>Clear cache</span></button>
+    <button type="button" class="nbig wide sp-alt" id="spSearch">${ic("i-clock")}<span>Clear search history</span></button>
+    <p class="stmsg" id="spMsg" style="color:#7fe0a0"></p></div>
+    <div class="ninfo"><p>Clearing the cache removes temporary files like thumbnails and loaded videos. You stay logged in and keep your posts, messages and interests.</p></div>`, () => {
+    const paint = async () => {
+      try {
+        const e = await navigator.storage.estimate();
+        $("#spUse").textContent = fmtMB(e.usage || 0);
+        $("#spFill").style.width = Math.max(2, Math.min(100, ((e.usage || 0) / (e.quota || 1)) * 100)) + "%";
+        $("#spSub").textContent = fmtMB(e.usage || 0) + " of " + fmtMB(e.quota || 0) + " available on this device";
+      } catch (er) { $("#spUse").textContent = "Unknown"; $("#spSub").textContent = "Storage info not supported by this browser"; }
+      $("#spLs").textContent = fmtMB(sizeLS());
+    };
+    paint();
+    $("#spClear").onclick = async () => {
+      const b = $("#spClear"); b.classList.add("busy"); b.disabled = true;
+      let before = 0, after = 0;
+      try { before = (await navigator.storage.estimate()).usage || 0; } catch (e) {}
+      try { if (window.caches) for (const k of await caches.keys()) await caches.delete(k); } catch (e) {}
+      try { sessionStorage.clear(); signed.clear(); MXBUF.clear(); } catch (e) {}
+      try { $$("video").forEach((v) => { if (!v.closest(".clip") || !v.isConnected) return; const r = v.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) { v.preload = "metadata"; } }); } catch (e) {}
+      await new Promise((r) => setTimeout(r, 700));
+      await paint();
+      try { after = (await navigator.storage.estimate()).usage || 0; } catch (e) {}
+      const freed = Math.max(0, before - after);
+      $("#spMsg").textContent = freed > 1024 ? "Freed " + fmtMB(freed) : "Cache cleared. Nothing left to remove.";
+      b.classList.remove("busy"); b.disabled = false; toast("Cache cleared");
+    };
+    $("#spSearch").onclick = () => { LS.set(meKey("mixo_recent_search"), []); $("#spMsg").textContent = "Search history cleared"; };
+  }, "trash", "space");
+
+  // ---------- 5. Blocked accounts ----------
+  const blkEmpty = '<div class="blk-empty"><i>' + ic("i-shield", "x") + '</i><b>No blocked accounts</b><p>People you block can\'t find your profile, follow you or message you.</p></div>';
+  const blkBody = $("#blkBody");
+  new MutationObserver(() => {
+    const h = blkBody.querySelector("p.hint");
+    if (h && /haven't blocked/i.test(h.textContent)) blkBody.innerHTML = blkEmpty;
+  }).observe(blkBody, { childList: true });
+  $("#setBlocked").onclick = async () => {
+    $("#setSheet").classList.add("hidden");
+    blkBody.innerHTML = '<div class="blk-load"><i class="al-spin"></i></div>';
+    $("#blkSheet").classList.remove("hidden");
+    const r = await sb.from("blocks").select("blocked_id").eq("blocker_id", meId());
+    if (r.error) { blkBody.innerHTML = `<p class="hint">${esc(safeErr(r.error))}</p>`; return; }
+    const ids = r.data.map((x) => x.blocked_id);
+    if (!ids.length) { blkBody.innerHTML = blkEmpty; return; }
+    const pr = await sb.from("profiles").select("id,username,display_name,avatar_url").in("id", ids);
+    const list = pr.data || [];
+    blkBody.innerHTML = `<p class="blk-count">${list.length} blocked</p>` + list.map((p) => `<div class="lrow blk-row"><div class="lav"></div><div class="ltx"><b>${esc(p.display_name || p.username)}</b><span>@${esc(p.username)}</span></div><button type="button" class="blk-un" data-u="${esc(p.id)}" data-n="${esc(p.username)}">Unblock</button></div>`).join("");
+    $$("#blkBody .lav").forEach((el, i) => setAv(el, list[i].avatar_url, list[i].username));
+  };
+  const _priv = PG.privacy;
+  PG.privacy = function () {
+    _priv.apply(this, arguments);
+    const c = document.querySelector('.ncard.center[data-go="blk"]');
+    if (c) { const n = social.blocked ? social.blocked.size : 0; c.classList.add("blk-sum"); c.innerHTML = `<i>${ic("i-shield", "x")}</i><div><b>Blocked accounts</b><span>${n ? n + (n === 1 ? " account blocked" : " accounts blocked") : "You haven't blocked anyone"}</span></div>${ic("s-chev", "ic chev")}`; }
+  };
+
+  // ---------- 6. Empty profile tabs ----------
+  const EMP = [["i-video", "videos"], ["i-topic", "topics"], ["i-image", "photos"], ["i-save", "saved posts"]];
+  const fixEmpty = () => {
+    const g = $("#pGrid"); if (!g) return;
+    const e = g.querySelector(".pempty");
+    if (!e || e.dataset.done || !/^No\s/i.test(e.textContent)) return;
+    const t = [...$$("#pTabs button")].findIndex((b) => b.classList.contains("on"));
+    const [icn, word] = EMP[t < 0 ? 0 : t];
+    e.dataset.done = 1; e.classList.add("emp2");
+    e.innerHTML = `<i>${ic(icn, "x")}</i><b>You haven't posted anything yet</b><span>${t === 3 ? "Posts you save will show up here." : "Your " + word + " will show up here."}</span>`;
+    if (t === 3) e.querySelector("b").textContent = "Nothing saved yet";
+  };
+  new MutationObserver(fixEmpty).observe($("#pGrid"), { childList: true });
+
+  // ---------- 7. Profile: viewers + share ----------
+  const prof = $("#profile");
+  const bar = document.createElement("div");
+  bar.className = "pb-actions";
+  bar.innerHTML = `<button type="button" id="pbViews" class="pb-eye" aria-label="Profile viewers">${ic("i-eye")}<b id="pbCount" class="hidden">0</b></button><button type="button" id="pbShare" aria-label="Share your profile">${ic("i-share")}</button>`;
+  prof.insertBefore(bar, prof.firstChild);
+  $("#pbShare").onclick = () => { try { PG.share(); } catch (e) { navigator.clipboard && navigator.clipboard.writeText(location.href); toast("Link copied"); } };
+  const vs = document.createElement("div");
+  vs.id = "pvSheet"; vs.className = "sheet hidden";
+  vs.innerHTML = '<div class="panel lpanel"><h3>Profile viewers</h3><div id="pvBody"></div></div>';
+  document.body.appendChild(vs);
+  vs.addEventListener("click", (e) => { if (e.target === vs) vs.classList.add("hidden"); });
+  $("#pbViews").onclick = async () => {
+    if (!MIXO.user) return toast("Log in first.");
+    localStorage.setItem("mixoViewsSeen", new Date().toISOString()); $("#pbCount").classList.add("hidden");
+    const body = $("#pvBody");
+    body.innerHTML = '<div class="blk-load"><i class="al-spin"></i></div>'; vs.classList.remove("hidden");
+    let rows = [];
+    try {
+      const r = await sb.from("profile_views").select("viewer_id,created_at").eq("profile_id", meId()).order("created_at", { ascending: false }).limit(40);
+      if (!r.error && r.data.length) {
+        const ids = [...new Set(r.data.map((x) => x.viewer_id))];
+        const pr = await sb.from("profiles").select("id,username,display_name,avatar_url").in("id", ids);
+        const m = new Map((pr.data || []).map((p) => [p.id, p]));
+        rows = r.data.map((x) => ({ p: m.get(x.viewer_id), at: x.created_at })).filter((x) => x.p);
+      }
+    } catch (e) {}
+    if (!rows.length) { body.innerHTML = '<div class="blk-empty"><i>' + ic("i-eye", "x") + '</i><b>No profile views yet</b><p>When people open your profile, they\'ll show up here.</p></div>'; return; }
+    body.innerHTML = rows.map((x) => `<div class="lrow blk-row" data-uid="${esc(x.p.id)}"><div class="lav"></div><div class="ltx"><b>${esc(x.p.display_name || x.p.username)}</b><span>@${esc(x.p.username)} &middot; ${agoTxt(x.at)}</span></div></div>`).join("");
+    $$("#pvBody .lav").forEach((el, i) => setAv(el, rows[i].p.avatar_url, rows[i].p.username));
+  };
+  const eyeCount = async () => { try { if (!MIXO.user) return; const r = await sb.from("profile_views").select("id", { count: "exact", head: true }).eq("profile_id", meId()).gt("created_at", localStorage.getItem("mixoViewsSeen") || "1970-01-01"); if (!r.error) { const c = $("#pbCount"), n = r.count || 0; c.textContent = n > 99 ? "99+" : n > 9 ? "9+" : n; c.classList.toggle("hidden", !n); } } catch (e) {} };
+  setTimeout(eyeCount, 3000); setInterval(eyeCount, 60000);
+  $("#pvBody").addEventListener("click", (e) => { const r = e.target.closest("[data-uid]"); if (r) { vs.classList.add("hidden"); openUserById(r.dataset.uid); } });
+  // record a view when you open someone else's profile (needs the profile_views table)
+  const _ouid = openUserById;
+  openUserById = async function (id) {
+    try { if (MIXO.user && id && id !== meId()) sb.from("profile_views").insert({ viewer_id: meId(), profile_id: id }).then(() => {}, () => {}); } catch (e) {}
+    return _ouid.apply(this, arguments);
+  };
+
+  // ---------- 8. Search ----------
+  const RS = () => LS.get(meKey("mixo_recent_search"), []);
+  const addRS = (q) => LS.set(meKey("mixo_recent_search"), [q, ...RS().filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 10));
+  const TABS = ["Top", "Trending", "Accounts", "Sounds", "Live", "Videos", "Topics", "Photos"];
+  const sr = document.createElement("div");
+  sr.id = "mxSearch"; sr.className = "hidden";
+  sr.innerHTML = `<div class="sr-top"><button type="button" class="sr-back" aria-label="Back">${ic("i-back")}</button><div class="sr-field">${ic("i-search")}<input id="srIn" type="search" placeholder="Search" autocomplete="off" enterkeyhint="search"><button type="button" class="sr-x hidden" aria-label="Clear">${ic("i-x")}</button></div></div>
+    <div class="sr-tabs hidden" id="srTabs">${TABS.map((t, i) => `<button type="button" class="${i ? "" : "on"}">${t}</button>`).join("")}</div><div class="sr-body" id="srBody"></div>`;
+  document.body.appendChild(sr);
+  // search glyph (no letters)
+  const sym = document.createElementNS("http://www.w3.org/2000/svg", "symbol");
+  sym.id = "i-search"; sym.setAttribute("viewBox", "0 0 24 24");
+  sym.innerHTML = '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>';
+  document.querySelector("svg defs, svg").appendChild(sym);
+
+  const inp = $("#srIn"), body = $("#srBody"), tabs = $("#srTabs");
+  let cur = "", tab = 0;
+  const pool = () => {
+    const out = new Map();
+    (typeof videos !== "undefined" ? videos : []).forEach((v) => { const t = (v.caption || v.text || ""); (t.match(/#[\p{L}\p{N}_]+/gu) || []).forEach((h) => out.set(h.toLowerCase(), (out.get(h.toLowerCase()) || 0) + 1)); });
+    return out;
+  };
+  const defaults = ["#funny", "#dance", "#music", "#gaming", "#travel", "#food", "#fitness", "#anime", "#comedy", "#football"];
+  const suggestFor = (q) => {
+    const ql = q.toLowerCase().replace(/^#/, "");
+    const tags = [...pool().keys()].concat(defaults, Object.keys(INT).map((k) => "#" + k));
+    const names = (typeof videos !== "undefined" ? videos : []).map((v) => v.user && "@" + v.user).filter(Boolean);
+    const all = [...new Set([...tags, ...names])];
+    const hit = all.filter((s) => s.replace(/^[#@]/, "").includes(ql));
+    return [q, ...hit.filter((s) => s.toLowerCase() !== q.toLowerCase())].slice(0, 8);
+  };
+  const hl = (s, q) => { const i = s.toLowerCase().indexOf(q.toLowerCase().replace(/^[#@]/, "")); const k = q.replace(/^[#@]/, "").length; return i < 0 || !k ? esc(s) : esc(s.slice(0, i)) + "<b>" + esc(s.slice(i, i + k)) + "</b>" + esc(s.slice(i + k)); };
+  const home = () => {
+    tabs.classList.add("hidden");
+    const rs = RS(), ints = getInts().map((k) => "#" + k);
+    const trend = [...pool().entries()].sort((a, b) => b[1] - a[1]).map((x) => x[0]);
+    const sug = [...new Set([...trend, ...ints, ...defaults])].slice(0, 8);
+    body.innerHTML = (rs.length ? `<div class="sr-h"><b>Recent searches</b><button type="button" data-clr="1">Clear all</button></div>${rs.map((q) => `<div class="sr-row" data-q="${esc(q)}">${ic("i-clock")}<span>${esc(q)}</span><button type="button" data-rm="${esc(q)}" aria-label="Remove">${ic("i-x")}</button></div>`).join("")}` : "") +
+      `<div class="sr-h"><b>Suggested for you</b></div><div class="sr-chips">${sug.map((s) => `<button type="button" data-q="${esc(s)}">${esc(s)}</button>`).join("")}</div>`;
+  };
+  const typing = (q) => { tabs.classList.add("hidden"); body.innerHTML = suggestFor(q).map((s) => `<div class="sr-row" data-q="${esc(s)}">${ic("i-search")}<span>${hl(s, q)}</span></div>`).join(""); };
+  const tile = (p) => {
+    const t = p.type;
+    const inner = t === "video" ? `<video src="${esc(p.img)}#t=0.1" muted playsinline preload="metadata"></video>` : t === "photo" ? `<img src="${esc(p.img)}" alt="" loading="lazy">` : `<p>${esc((p.text || "").slice(0, 90))}</p>`;
+    return `<div class="sr-t ${t}" data-id="${esc(p.id)}">${inner}</div>`;
+  };
+  const empty = (m, i = "i-search") => `<div class="blk-empty"><i>${ic(i, "x")}</i><b>${m}</b><p>Try another word or hashtag.</p></div>`;
+  const esq = (s) => s.replace(/[%,()*\\]/g, " ").trim();
+  async function run(q) {
+    cur = q; const term = esq(q.replace(/^[#@]/, ""));
+    inp.value = q; $(".sr-x", sr).classList.remove("hidden"); tabs.classList.remove("hidden");
+    body.innerHTML = '<div class="blk-load"><i class="al-spin"></i></div>';
+    const name = TABS[tab], like = "%" + term + "%";
+    const posts = async (type) => (await queryPosts((x) => { let y = x.ilike("caption", like); if (type) y = y.eq("type", type); return y.order("created_at", { ascending: false }).limit(36); }));
+    try {
+      let h = "";
+      if (name === "Accounts") {
+        const r = await sb.from("profiles").select("id,username,display_name,avatar_url").or(`username.ilike.${like},display_name.ilike.${like}`).limit(30);
+        const l = (r.data || []).filter((p) => !(social.blocked && social.blocked.has(p.id)));
+        h = l.length ? l.map((p) => `<div class="lrow blk-row" data-uid="${esc(p.id)}"><div class="lav"></div><div class="ltx"><b>${esc(p.display_name || p.username)}</b><span>@${esc(p.username)}</span></div></div>`).join("") : empty("No accounts found", "i-user");
+        body.innerHTML = h; $$("#srBody .lav").forEach((el, i) => setAv(el, l[i].avatar_url, l[i].username)); return;
+      }
+      if (name === "Live") { body.innerHTML = empty("No one is live right now", "i-video"); return; }
+      if (name === "Trending") {
+        const l = await queryPosts((x) => x.order("created_at", { ascending: false }).limit(150)), m = new Map();
+        l.forEach((p) => ((p.text || "").match(/#[\p{L}\p{N}_]+/gu) || []).forEach((t) => m.set(t.toLowerCase(), (m.get(t.toLowerCase()) || 0) + 1)));
+        const top = [...m.entries()].filter((e) => !term || e[0].includes(term.toLowerCase())).sort((a, b) => b[1] - a[1]).slice(0, 15);
+        body.innerHTML = top.length ? top.map((e, i) => `<div class="sr-row" data-q="${esc(e[0])}"><em>${i + 1}</em><span>${esc(e[0])}</span><small>${e[1]} posts</small></div>`).join("") : empty("Nothing trending yet", "i-bolt"); return;
+      }
+      if (name === "Sounds") {
+        const l = await posts("video");
+        body.innerHTML = l.length ? l.map((p) => `<div class="sr-row" data-id="${esc(p.id)}">${ic("i-music")}<span>Original sound<small>${esc((p.text || "").slice(0, 40))}</small></span></div>`).join("") : empty("No sounds found", "i-music"); return;
+      }
+      const type = { Videos: "video", Topics: "topic", Photos: "photo" }[name];
+      const l = await posts(type);
+      body.innerHTML = l.length ? `<div class="sr-grid">${l.map(tile).join("")}</div>` : empty("No results for \"" + esc(q) + "\"");
+      body._ids = l.map((p) => p.id);
+    } catch (e) { body.innerHTML = empty("Couldn't search right now"); }
+  }
+  const submit = (q) => { q = (q || inp.value).trim(); if (!q) return; addRS(q); tab = 0; $$("#srTabs button").forEach((b, i) => b.classList.toggle("on", i === 0)); run(q); inp.blur(); };
+  window.mixoOpenSearch = () => { sr.classList.remove("hidden"); inp.value = ""; $(".sr-x", sr).classList.add("hidden"); home(); setTimeout(() => inp.focus(), 80); };
+  $(".sr-back", sr).onclick = () => { sr.classList.add("hidden"); inp.blur(); };
+  $(".sr-x", sr).onclick = () => { inp.value = ""; $(".sr-x", sr).classList.add("hidden"); home(); inp.focus(); };
+  inp.addEventListener("input", () => { const q = inp.value.trim(); $(".sr-x", sr).classList.toggle("hidden", !q); q ? typing(q) : home(); });
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } });
+  tabs.onclick = (e) => { const b = e.target.closest("button"); if (!b) return; tab = [...tabs.children].indexOf(b); [...tabs.children].forEach((x) => x.classList.toggle("on", x === b)); b.scrollIntoView({ inline: "center", block: "nearest" }); run(cur); };
+  body.onclick = (e) => {
+    const rm = e.target.closest("[data-rm]"); if (rm) { LS.set(meKey("mixo_recent_search"), RS().filter((x) => x !== rm.dataset.rm)); home(); return; }
+    if (e.target.closest("[data-clr]")) { LS.set(meKey("mixo_recent_search"), []); home(); return; }
+    const u = e.target.closest("[data-uid]"); if (u) { sr.classList.add("hidden"); openUserById(u.dataset.uid); return; }
+    const q = e.target.closest("[data-q]"); if (q) { submit(q.dataset.q); return; }
+    const t = e.target.closest("[data-id]"); if (t) { try { openVidCard(t.dataset.id, body._ids || [t.dataset.id]); } catch (er) {} }
+  };
+  // search icon on every video, beside the 3 dots
+  const addSearch = (clip) => {
+    if (clip.querySelector(".clip-search")) return;
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "clip-search"; b.setAttribute("aria-label", "Search"); b.innerHTML = ic("i-search");
+    const more = clip.querySelector(".more");
+    clip.appendChild(b);
+    requestAnimationFrame(() => { if (more) { const cs = getComputedStyle(more); b.style.top = cs.top; b.style.right = (parseFloat(cs.right) + (more.offsetWidth || 38) + 8) + "px"; } });
+  };
+  const scan = () => $$("#feed .clip, .vcard .clip").forEach(addSearch);
+  new MutationObserver(scan).observe(document.body, { childList: true, subtree: true });
+  scan();
+  let lastS = 0;
+  const hitS = (e) => e.target.closest && e.target.closest(".clip-search");
+  ["pointerdown", "touchstart", "mousedown"].forEach((n) => document.addEventListener(n, (e) => { if (hitS(e)) e.stopPropagation(); }, true));
+  ["pointerup", "touchend"].forEach((n) => document.addEventListener(n, (e) => { if (hitS(e) && Date.now() - lastS > 500) { lastS = Date.now(); e.stopPropagation(); e.preventDefault(); mixoOpenSearch(); } }, true));
+  document.addEventListener("click", (e) => { if (hitS(e)) { e.stopPropagation(); if (Date.now() - lastS > 500) { lastS = Date.now(); mixoOpenSearch(); } } }, true);
+
+  // ---------- Plans: simpler icons, no "cheaper" text ----------
+  const pi = (d) => `<svg class="x pl-ic" viewBox="0 0 24 24">${d}</svg>`;
+  PL_ICON.weekly = pi('<path d="M13 3 6 13.5h5L10 21l8-10.5h-5z"/>');
+  PL_ICON.monthly = pi('<rect x="4" y="5.5" width="16" height="14" rx="3.5"/><path d="M4 10h16M8.5 3.5v3M15.5 3.5v3"/>');
+  PL_ICON.yearly = pi('<path d="M12 3.5l2.4 5.6 6.1.5-4.6 4 1.4 6-5.3-3.2L6.7 19.6l1.4-6-4.6-4 6.1-.5z"/>');
+  try { PLANS.forEach((p) => { p.sub = ""; p.save = ""; }); plansRender(); } catch (e) {}
+
+  // ---------- Share: Telegram-style animated QR ----------
+  const _share = PG.share;
+  PG.share = function () {
+    _share.apply(this, arguments);
+    try {
+      const box = $("#qrBox"); if (!box || !box.querySelector("svg")) return;
+      const u = (MIXO.profile || {}).username, link = location.href.split("#")[0] + "#u=" + encodeURIComponent(u);
+      const q = qrcode(0, "H"); q.addData(link); q.make();
+      const n = q.getModuleCount(), S = 10, W = (n + 2) * S, mid = n / 2, hole = Math.max(5, Math.round(n * 0.22));
+      const fin = (r, c) => (r < 7 && c < 7) || (r < 7 && c >= n - 7) || (r >= n - 7 && c < 7);
+      let dots = "";
+      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+        if (!q.isDark(r, c) || fin(r, c) || (Math.abs(r - mid + .5) < hole / 2 + 1 && Math.abs(c - mid + .5) < hole / 2 + 1)) continue;
+        const d = Math.round(Math.hypot(r - mid, c - mid) * 28);
+        dots += `<circle class="qd" cx="${(c + 1.5) * S}" cy="${(r + 1.5) * S}" r="${S * .46}" style="animation-delay:${d}ms"/>`;
+      }
+      const eye = (r, c) => { const x = (c + 1) * S, y = (r + 1) * S; return `<g class="qe"><rect x="${x}" y="${y}" width="${7 * S}" height="${7 * S}" rx="${2.4 * S}" fill="url(#qg)"/><rect x="${x + S}" y="${y + S}" width="${5 * S}" height="${5 * S}" rx="${1.6 * S}" fill="#0a1650"/><rect x="${x + 2 * S}" y="${y + 2 * S}" width="${3 * S}" height="${3 * S}" rx="${S}" fill="url(#qg)"/></g>`; };
+      const av = (MIXO.profile || {}).avatar_url, ini = esc((u || "M")[0].toUpperCase());
+      box.innerHTML = `<div class="qr-t"><i class="qr-ring"></i><i class="qr-ring r2"></i>
+        <svg viewBox="0 0 ${W} ${W}" class="qr-svg"><defs><linearGradient id="qg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#46d3ff"/><stop offset="1" stop-color="#8a5bff"/></linearGradient><linearGradient id="qs" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient><clipPath id="qc"><rect width="${W}" height="${W}"/></clipPath></defs>
+        <g fill="url(#qg)">${dots}</g>${eye(0, 0)}${eye(0, n - 7)}${eye(n - 7, 0)}
+        <rect class="qs" x="-${W}" y="0" width="${W * .6}" height="${W}" fill="url(#qs)" clip-path="url(#qc)"/></svg>
+        <div class="qr-av">${av ? `<img src="${esc(av)}" alt="">` : ini}</div></div>`;
+    } catch (e) {}
+  };
+})();
+
+// ============ MIXO LIVE (go live, comments, gifts, wallet, withdraw requests) ============
+// Needs app.js loaded first (uses its sb, MIXO, $, $$, icon, esc) and live.sql run in Supabase.
+(function () {
+  "use strict";
+  if (typeof sb === "undefined" || !sb) return;
+
+  const GIFTS = [
+    { id: "rose", name: "Rose", coins: 1, e: "🌹" },
+    { id: "heart", name: "Heart", coins: 5, e: "❤️" },
+    { id: "coffee", name: "Coffee", coins: 10, e: "☕" },
+    { id: "crown", name: "Crown", coins: 50, e: "👑" },
+    { id: "rocket", name: "Rocket", coins: 100, e: "🚀" },
+    { id: "lion", name: "Lion", coins: 500, e: "🦁" },
+    { id: "galaxy", name: "Galaxy", coins: 1000, e: "🌌" },
+  ];
+  const COINI = '<img class="lv-cimg" src="COIN.PNG" alt="">';
+  const gift = (id) => GIFTS.find((g) => g.id === id) || GIFTS[0];
+  const me = () => (MIXO.user ? MIXO.user.id : null);
+  const myName = () => ((MIXO.profile || {}).username || "me");
+  const av = (url, name) => (url ? `<img src="${esc(url)}" alt="">` : esc((name || "?")[0].toUpperCase()));
+  const agoraOn = () => typeof AGORA !== "undefined" && AGORA.appId && window.AgoraRTC;
+  let wallet = { coins: 0, earned: 0 };
+
+  // ---------- build the screens once ----------
+  const root = document.createElement("div");
+  root.innerHTML = `
+  <div id="lvHub" class="lv hidden">
+    <div class="lv-top">
+      <button type="button" class="lv-ib" id="lvHubBack" aria-label="Back">${icon("back")}</button>
+      <h3>Live</h3>
+      <button type="button" class="lv-coin" id="lvHubWallet"><img class="lv-cimg" src="COIN.PNG" alt=""> <span class="lvBal">0</span></button>
+    </div>
+    <div class="lv-list" id="lvList"></div>
+    <button type="button" class="lv-go" id="lvGo">Go live</button>
+  </div>
+
+  <div id="lvSetup" class="lv lv-studio hidden">
+    <div class="lv-stst" id="lvStStage"></div>
+    <div class="lv-stmsg hidden" id="lvStMsg"></div>
+    <div class="lv-sttop"><button type="button" class="lv-ib" id="lvSetupX" aria-label="Close">${icon("x")}</button><input class="lv-sttl" id="lvTitle" maxlength="60" placeholder="Add a title" autocomplete="off">
+      <div class="lv-stside"><button type="button" id="lvStFlip"><i>${icon("flip")}</i><span>Flip</span></button><button type="button" id="lvStFix"><i>⟳</i><span>Fix</span></button></div></div>
+    <div class="lv-stbot"><div class="lv-err" id="lvSetupErr"></div><div class="lv-stfx" id="lvStFx"></div>
+      <button type="button" class="lv-gobtn" id="lvStart">Go live</button>
+      </div>
+  </div>
+
+  <div id="lvRoom" class="lv lv-room hidden">
+    <div class="lv-stage" id="lvStage"><div class="big" id="lvBig"></div></div>
+    <div class="lv-rtop">
+      <div class="lv-av ring" id="lvHostAv"></div><b id="lvHostName"></b><span class="lv-livetag"><i></i>LIVE</span>
+      <div class="lv-sp"></div>
+      <div class="lv-pill">${icon("users")}<span id="lvViewers">0 viewers</span></div>
+      <button type="button" class="lv-endbtn hidden" id="lvEnd" aria-label="End live"><svg viewBox="0 0 24 24"><path d="M12 3v8M6.3 6.8a8 8 0 1 0 11.4 0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
+      <button type="button" class="lv-ib" id="lvLeave" aria-label="Close">${icon("x")}</button>
+    </div>
+    <div class="lv-warn hidden" id="lvWarn"></div>
+    <div class="lv-prev hidden" id="lvPrev">Preview - viewers can't see you yet</div>
+    <div class="lv-chat" id="lvChat"></div>
+    <div class="lv-fx" id="lvFx"></div>
+    <form class="lv-bar" id="lvForm">
+      <div class="lv-pillin"><button type="button" class="lv-emo" id="lvEmo" aria-label="Emoji"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#2a3bb0"/><circle cx="8.6" cy="10" r="1.5" fill="#7fe7ff"/><circle cx="15.4" cy="10" r="1.5" fill="#7fe7ff"/><path d="M7.5 14.2c1 2.2 2.6 3.1 4.5 3.1s3.5-.9 4.5-3.1" fill="none" stroke="#7fe7ff" stroke-width="1.8" stroke-linecap="round"/></svg></button><input id="lvMsg" maxlength="200" placeholder="Say something..." autocomplete="off"><button type="submit" class="lv-snd" aria-label="Send">${icon("send")}</button></div>
+      <button type="button" class="lv-ib more hidden" id="lvFxBtn" aria-label="Live tools"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2" fill="#fff"/><circle cx="12" cy="12" r="2" fill="#fff"/><circle cx="12" cy="19" r="2" fill="#fff"/></svg></button>
+      <button type="button" class="lv-ib gift" id="lvGiftBtn" aria-label="Gift">${icon("gift")}</button>
+    </form>
+    <div class="lv-sheet hidden" id="lvMenu"><div class="lv-sh" id="lvMenuBody"></div></div>
+    <div class="lv-sheet hidden" id="lvGiftSheet"><div class="lv-sh">
+      <div class="lv-grow" style="justify-content:space-between;margin-bottom:12px"><h4 style="margin:0">Send a gift</h4><button type="button" class="lv-coin" id="lvGiftWallet"><img class="lv-cimg" src="COIN.PNG" alt=""> <span class="lvBal">0</span> +</button></div>
+      <div class="lv-gifts" id="lvGiftGrid"></div>
+      <div class="lv-err" id="lvGiftErr"></div>
+      <button type="button" class="lv-btn red" id="lvSendGift">Send</button>
+    </div></div>
+    <div class="lv-sheet hidden" id="lvFxSheet"><div class="lv-sh"><div class="lv-grow" style="justify-content:space-between;margin-bottom:12px"><h4 style="margin:0">Filters</h4><button type="button" class="lv-coin" id="lvFxFlip">⟳ Fix camera</button></div><div class="lv-fxs" id="lvFxGrid"></div><div class="lv-err" id="lvFxErr"></div></div></div>
+    <div class="lv-ended hidden" id="lvEnded"><div class="lv-chk"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></div><h3 id="lvEndedT">Live ended</h3><p id="lvEndedP"></p>
+      <div class="lv-eb" id="lvEndedBtns"><button type="button" id="lvEI"><i>${icon("bolt")}</i>View insights<s>›</s></button><button type="button" id="lvEA"><i>${icon("video")}</i>Go live again<s>›</s></button><button type="button" id="lvES"><i>${icon("share")}</i>Share recap<s>›</s></button><button type="button" id="lvEG"><i>${icon("gift")}</i>View your gifts<s>›</s></button></div>
+      <button type="button" class="lv-btn" id="lvEndedOk">Close</button></div>
+  </div>
+
+  <div id="lvWallet" class="lv-sheet hidden" style="position:fixed;z-index:5100"><div class="lv-sh">
+    <div class="lv-head"><svg class="mx-logo" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="12" width="36" height="28" rx="8"/><path d="M42 21H31a5 5 0 000 10h11M12 12l20-6 3 6"/></svg><h4>My wallet</h4></div>
+    <div class="lv-bal"><div><small>Coins to spend</small><b class="lvBal">0</b></div><div><small>Earned from gifts</small><b id="lvEarned">0</b></div></div>
+    <button type="button" class="lv-btn" id="lvFree">Get 50 free coins</button>
+    <div class="lv-err" id="lvWErr"></div>
+    <h4 style="margin-top:6px">Withdraw earnings</h4>
+    <input class="lv-in" id="lvWAmt" type="number" inputmode="numeric" min="1000" placeholder="Amount (minimum 1000)">
+    <input class="lv-in" id="lvWMethod" maxlength="40" placeholder="Method (PayPal, bank, ...)">
+    <input class="lv-in" id="lvWDet" maxlength="200" placeholder="Your PayPal email or account details">
+    <div class="lv-err" id="lvWErr2"></div>
+    <button type="button" class="lv-btn red" id="lvWSend">Request withdrawal</button>
+    <div class="lv-hist" id="lvWHist"></div>
+    <button type="button" class="lv-btn ghost" id="lvWX" style="margin-top:14px">Close</button>
+  </div></div>`;
+  root.insertAdjacentHTML("beforeend", '<svg width="0" height="0" style="position:absolute"><defs><linearGradient id="lvhg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8aa2ff"/><stop offset="1" stop-color="#a45cff"/></linearGradient></defs></svg>');
+  [...root.children].forEach((n) => document.body.appendChild(n));
+  const $id = (i) => document.getElementById(i);
+  const say = (id, m, ok) => { const e = $id(id); if (!e) return; e.textContent = m || ""; e.classList.toggle("lv-ok", !!ok); };
+  const errMsg = (e) => (e && e.message ? e.message : "Something went wrong. Try again.");
+  const setBal = () => { $$(".lvBal").forEach((e) => (e.textContent = wallet.coins)); $id("lvEarned").textContent = wallet.earned; };
+
+  async function loadWallet() {
+    try { const { data } = await sb.rpc("my_wallet"); if (data) { wallet = data; setBal(); } } catch (e) {}
+  }
+
+  // ---------- the live logo on every video, left of the search icon ----------
+  const LOGO = `<svg viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="lvg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8a3a"/><stop offset="1" stop-color="#ff2e63"/></linearGradient></defs>
+    <g class="lva" fill="none" stroke="url(#lvg)" stroke-width="2" stroke-linecap="round"><path d="M7.9 8a5.9 5.9 0 0 0 0 8M16.1 8a5.9 5.9 0 0 1 0 8M4.7 5a10 10 0 0 0 0 14M19.3 5a10 10 0 0 1 0 14"/></g>
+    <circle class="lvd" cx="12" cy="12" r="2.7" fill="url(#lvg)"/></svg>`;
+  const addLive = (clip) => {
+    if (clip.querySelector(".clip-live")) return;
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "clip-live"; b.setAttribute("aria-label", "Live"); b.innerHTML = LOGO;
+    clip.appendChild(b);
+    const place = () => {
+      const s = clip.querySelector(".clip-search");
+      if (!s) return;
+      const cs = getComputedStyle(s);
+      b.style.top = cs.top; b.style.right = (parseFloat(cs.right) + (s.offsetWidth || 38) + 8) + "px";
+    };
+    requestAnimationFrame(() => requestAnimationFrame(place)); setTimeout(place, 250);
+  };
+  const scan = () => $$("#feed .clip").forEach(addLive);
+  new MutationObserver(scan).observe(document.body, { childList: true, subtree: true });
+  scan();
+  let lastT = 0;
+  const hit = (e) => e.target.closest && e.target.closest(".clip-live");
+  ["pointerdown", "touchstart", "mousedown"].forEach((n) => document.addEventListener(n, (e) => { if (hit(e)) e.stopPropagation(); }, true));
+  const tap = (e) => { if (!hit(e)) return; e.stopPropagation(); e.preventDefault(); if (Date.now() - lastT > 500) { lastT = Date.now(); openHub(); } };
+  ["pointerup", "touchend", "click"].forEach((n) => document.addEventListener(n, tap, true));
+
+  // ---------- hub: who is live now ----------
+  let hubTimer = 0;
+  async function loadList() {
+    const box = $id("lvList");
+    try {
+      const since = new Date(Date.now() - 12 * 3600e3).toISOString();
+      const { data, error } = await sb.from("lives").select("id,title,host_id,started_at,profiles:host_id(username,display_name,avatar_url)").eq("status", "live").gte("started_at", since).order("started_at", { ascending: false }).limit(40);
+      if (error) throw error;
+      if (!data.length) { box.innerHTML = `<div class="lv-hero"><div class="lv-orb"><svg class="mx-logo" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M17 6l7 7 7-7"/><rect x="6" y="13" width="36" height="28" rx="10"/><path d="M20 21l11 6-11 6z" fill="currentColor"/></svg></div><h2>No one is live right now. Be the first!</h2><p>Start a live stream and connect with viewers in real time</p><h5>✦ Trending lives</h5><div class="lv-two"><div>${icon("video")}<b>No lives yet</b><span>Check back soon</span></div><div>${icon("users")}<b>No trends right now</b><span>New streams will appear here</span></div></div></div>`; return; }
+      box.innerHTML = data.map((l) => {
+        const p = l.profiles || {}, nm = p.display_name || p.username || "user";
+        return `<button type="button" class="lv-card" data-id="${l.id}">${p.avatar_url ? `<img class="bg" src="${esc(p.avatar_url)}" alt="">` : ""}<span class="tag"><i></i>LIVE</span><div class="inf"><b>${esc(nm)}</b><span>${esc(l.title || "@" + (p.username || ""))}</span></div></button>`;
+      }).join("");
+      $$(".lv-card", box).forEach((c, i) => (c.onclick = () => joinLive(data[i])));
+    } catch (e) {
+      box.innerHTML = `<div class="lv-empty">${/relation|schema cache|does not exist/i.test(errMsg(e)) ? "Live isn't set up yet. Run live.sql in Supabase first." : "Couldn't load lives. Check your internet."}</div>`;
+    }
+  }
+  function openHub() {
+    try { pauseAll(); killMedia("#lvRoom"); } catch (e) {}
+    $id("lvHub").classList.remove("hidden");
+    loadList(); loadWallet();
+    clearInterval(hubTimer); hubTimer = setInterval(loadList, 15000);
+  }
+  function closeHub() { $id("lvHub").classList.add("hidden"); clearInterval(hubTimer); try { if ($("#home").classList.contains("on") && MIXO.current && $id("lvRoom").classList.contains("hidden") && $id("lvSetup").classList.contains("hidden")) MIXO.current.play().catch(() => {}); } catch (e) {} }
+  $id("lvHubBack").onclick = closeHub;
+  $id("lvHubWallet").onclick = openWallet;
+  $id("lvGo").onclick = () => { say("lvSetupErr", ""); $id("lvSetup").classList.remove("hidden"); setTimeout(() => $id("lvTitle").focus(), 80); };
+  $id("lvSetupX").onclick = () => $id("lvSetup").classList.add("hidden");
+
+  // ---------- the room ----------
+  let R = null;   // current room state
+  const seen = new Set();
+
+  function setHeader(host) {
+    $id("lvHostAv").innerHTML = av(host.avatar_url, host.username);
+    $id("lvHostName").textContent = host.display_name || host.username || "";
+    $id("lvBig").innerHTML = av(host.avatar_url, host.username);
+  }
+  function warn(m) { const w = $id("lvWarn"); w.textContent = m || ""; w.classList.toggle("hidden", !m); }
+
+  function relayout() { const st = $id("lvStage"); st.classList.toggle("multi", st.querySelectorAll(".lv-tile").length > 1); }
+  function tile(id, el) {
+    let t = $id(id);
+    if (!t) { t = document.createElement("div"); t.className = "lv-tile"; t.id = id; $id("lvStage").appendChild(t); }
+    if (el && el.parentNode !== t) t.appendChild(el);
+    relayout(); return t;
+  }
+  async function agoraStart(role, id, media) {
+    const AR = window.AgoraRTC; try { AR.setLogLevel(3); } catch (e) {}
+    const client = AR.createClient({ mode: "live", codec: "vp8" });
+    R.client = client;
+    await client.setClientRole(role);
+    const stage = $id("lvStage");
+    client.on("user-published", async (user, type) => {
+      await client.subscribe(user, type);
+      if (type === "video") { const t = tile("lvT" + user.uid); user.videoTrack.play(t, { fit: "contain" }); $id("lvBig").classList.add("hidden"); }
+      if (type === "audio") user.audioTrack.play();
+    });
+    client.on("user-unpublished", (user, type) => { if (type === "video") { const t = $id("lvT" + user.uid); if (t) t.remove(); relayout(); } });
+    let token = null;
+    if (AGORA.tokenFn) { try { const r = await sb.functions.invoke(AGORA.tokenFn, { body: { channel: "live_" + id } }); if (r.data && r.data.token) token = r.data.token; } catch (e) {} }
+    await client.join(AGORA.appId, "live_" + id, token, null);
+    if (role === "host" && media) {
+      R.tracks = media;
+      if (R.fx) tile("lvT0", R.fx.canvas); else { const v = tile("lvT0"); media[1].play(v); }
+      $id("lvBig").classList.add("hidden");
+      await client.publish(media);
+    }
+  }
+
+  async function openRoom(live, host, isHost, media, fx) {
+    R = { id: live.id, hostId: live.host_id, isHost, earned: 0, sel: null, fxN: 0, fx: fx || null, t0: Date.now(), peak: 0, muted: new Set(), commenters: new Map(), iMuted: false };
+    seen.clear();
+    $id("lvStage").querySelectorAll("video,canvas,.lv-tile,#lvLocal,#lvRemote").forEach((n) => n.remove());
+    $id("lvBig").classList.remove("hidden");
+    $id("lvChat").innerHTML = ""; $id("lvFx").innerHTML = ""; $id("lvViewers").textContent = "0 viewers";
+    $id("lvEnded").classList.add("hidden"); $id("lvGiftSheet").classList.add("hidden");
+    $id("lvEnd").classList.toggle("hidden", !isHost);
+    $id("lvGiftBtn").classList.toggle("hidden", isHost); $id("lvFxBtn").classList.toggle("hidden", !isHost); $id("lvPrev").classList.toggle("hidden", !isHost || agoraOn()); $id("lvLeave").classList.toggle("hidden", isHost); $id("lvFxSheet").classList.add("hidden");
+    warn("");
+    setHeader(host);
+    closeHub(); $id("lvSetup").classList.add("hidden");
+    $id("lvRoom").classList.remove("hidden");
+
+    // realtime: comments, gifts, live ending, and who is watching
+    const ch = sb.channel("live-" + live.id, { config: { presence: { key: me() + "-" + Math.random().toString(36).slice(2, 7) } } });
+    R.ch = ch;
+    ch.on("postgres_changes", { event: "INSERT", schema: "public", table: "live_comments", filter: "live_id=eq." + live.id }, (p) => addComment(p.new))
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "gift_log", filter: "live_id=eq." + live.id }, (p) => onGift(p.new))
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "lives", filter: "id=eq." + live.id }, (p) => { if (p.new.status === "ended") liveEnded(); })
+      .on("presence", { event: "sync" }, () => { const n = Object.keys(ch.presenceState()).filter((k) => !k.startsWith(R.hostId + "-")).length; $id("lvViewers").textContent = n + " viewers"; if (R) R.peak = Math.max(R.peak, n); })
+      .subscribe(async (s) => { if (s === "SUBSCRIBED") await ch.track({ u: myName(), id: me() }); });
+
+    try {
+      const { data } = await sb.from("live_comments").select("*").eq("live_id", live.id).order("created_at", { ascending: false }).limit(30);
+      (data || []).reverse().forEach(addComment);
+    } catch (e) {}
+
+    // video
+    if (agoraOn()) {
+      try { await agoraStart(isHost ? "host" : "audience", live.id, media); }
+      catch (e) { warn("Couldn't start the video: " + errMsg(e)); }
+    } else if (isHost && media && media.getVideoTracks) {
+      R.stream = media;
+      if (R.fx) tile("lvT0", R.fx.canvas); $id("lvBig").classList.add("hidden");
+    }
+  }
+
+  async function joinLive(l) {
+    const p = l.profiles || {};
+    openRoom({ id: l.id, host_id: l.host_id }, { username: p.username, display_name: p.display_name, avatar_url: p.avatar_url }, l.host_id === me(), null);
+  }
+
+  function cleanupRoom() {
+    if (!R) return;
+    try { if (R.ch) sb.removeChannel(R.ch); } catch (e) {}
+    try { if (R.tracks) R.tracks.forEach((t) => { t.stop(); t.close(); }); } catch (e) {}
+    try { if (R.stream) R.stream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+    try { if (R.fx) R.fx.stop(); } catch (e) {}
+    try { if (R.client) R.client.leave(); } catch (e) {}
+    $id("lvStage").querySelectorAll("video,canvas,.lv-tile,#lvLocal,#lvRemote").forEach((n) => n.remove());
+    R = null;
+  }
+  function leaveRoom() { cleanupRoom(); $id("lvRoom").classList.add("hidden"); openHub(); }
+
+  function liveEnded() {
+    if (!R || !$id("lvEnded").classList.contains("hidden")) return;
+    $id("lvEndedT").textContent = "Live ended";
+    $id("lvEndedP").innerHTML = R.isHost ? "You earned " + COINI + " " + R.earned + " coins from gifts." : "Thanks for watching."; $id("lvEndedBtns").classList.toggle("hidden", !R.isHost);
+    $id("lvEnded").classList.remove("hidden");
+  }
+  $id("lvEndedOk").onclick = leaveRoom;
+  $id("lvLeave").onclick = async () => { if (R && R.isHost) return $id("lvEnd").click(); leaveRoom(); };
+  $id("lvEA").onclick = () => { leaveRoom(); closeHub(); $id("lvGo").click(); };
+  $id("lvEG").onclick = openWallet;
+  $id("lvES").onclick = () => {
+    const text = "I was just live on MIXO. " + R.peak + " peak viewers.";
+    if (navigator.share) navigator.share({ text }).catch(() => {});
+    else navigator.clipboard.writeText(text).then(() => note("Copied."), () => note("Couldn't share."));
+  };
+  $id("lvEI").onclick = () => {
+    const mins = Math.max(1, Math.round((Date.now() - R.t0) / 60000));
+    modSheet('<div class="lv-head"><svg class="mx-logo" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M17 6l7 7 7-7"/><rect x="6" y="13" width="36" height="28" rx="10"/><path d="M20 21l11 6-11 6z" fill="currentColor"/></svg><h4>Live insights</h4></div><div class="lv-stats">' + [[mins, "Minutes"], [R.peak, "Peak viewers"], [R.earned, "Coins"]].map((x) => `<div><b>${x[0]}</b><span>${x[1]}</span></div>`).join("") + "</div>");
+  };
+  $id("lvFxGrid").innerHTML = (window.LiveFX ? window.LiveFX.list : []).map((f, i) => `<button type="button" class="lv-fxi${i ? "" : " on"}" data-f="${f.id}"><img src="${window.LiveFX.thumb(f.id)}" alt=""><span>${f.name}</span></button>`).join("");
+  $id("lvFxBtn").onclick = () => $id("lvFxSheet").classList.remove("hidden");
+  $id("lvFxSheet").onclick = (e) => { if (e.target === $id("lvFxSheet")) $id("lvFxSheet").classList.add("hidden"); };
+  $id("lvFxFlip").onclick = () => R && R.fx && R.fx.rotate();
+  $id("lvFxGrid").onclick = (e) => {
+    const b = e.target.closest(".lv-fxi"); if (!b || !R || !R.fx) return;
+    $$(".lv-fxi").forEach((x) => x.classList.toggle("on", x === b));
+    R.fx.set(b.dataset.f); say("lvFxErr", /^(dog|cat|crown|shades|devil|stache)$/.test(b.dataset.f) ? "Face filters load once (needs internet). Look at the camera." : "");
+  };
+  let endArm = 0;
+  $id("lvEnd").onclick = async () => {
+    const b = $id("lvEnd");
+    if (!R || !(await confirmBox("End live?", "Are you sure you want to end the live?", "End"))) return;
+    try { await sb.from("lives").update({ status: "ended", ended_at: new Date().toISOString() }).eq("id", R.id); } catch (e) {}
+    const earned = R.earned;
+    try { if (R.ch) sb.removeChannel(R.ch); R.ch = null; } catch (e) {}
+    try { if (R.tracks) R.tracks.forEach((t) => { t.stop(); t.close(); }); R.tracks = null; } catch (e) {}
+    try { if (R.stream) R.stream.getTracks().forEach((t) => t.stop()); R.stream = null; } catch (e) {}
+    try { if (R.fx) { R.fx.stop(); R.fx = null; } } catch (e) {}
+    try { if (R.client) R.client.leave(); R.client = null; } catch (e) {}
+    $id("lvEndedT").textContent = "Your live has ended";
+    $id("lvEndedP").innerHTML = "You earned " + COINI + " " + earned + " coins from gifts."; $id("lvEndedBtns").classList.remove("hidden");
+    $id("lvEnded").classList.remove("hidden");
+    loadWallet();
+  };
+
+  // ---------- start a live ----------
+  $id("lvStart").onclick = async () => {
+    const btn = $id("lvStart"); btn.disabled = true; say("lvSetupErr", "");
+    let media = null;
+    try {
+      const fx = ST.fx;
+      if (!fx) throw new Error(ST.mode === "game" ? "Share your screen first." : "Camera isn't ready yet.");
+      if (agoraOn()) {
+        let au = null;
+        try { au = window.LiveFX.audio(await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false })); } catch (e) { throw new Error("Allow microphone access to go live."); }
+        fx.au = au;
+        media = [window.AgoraRTC.createCustomAudioTrack({ mediaStreamTrack: au.track }), window.AgoraRTC.createCustomVideoTrack({ mediaStreamTrack: fx.track, encoderConfig: "720p_2" })];
+      } else media = fx.stream;
+            await sb.rpc("end_my_old_lives");
+      const { data, error } = await sb.from("lives").insert({ host_id: me(), title: $id("lvTitle").value.trim() }).select().single();
+      if (error) throw error;
+      $id("lvTitle").value = "";
+      ST.fx = null;
+      await openRoom(data, MIXO.profile || { username: myName() }, true, media, fx);
+      const past = await sb.from("lives").select("id", { count: "exact", head: true }).eq("host_id", me()).neq("id", data.id);
+      const first = !past.error && past.count === 0;
+      if (first) addComment({ id: "welcome", username: "mixo_team", avatar_url: "COIN.PNG", body: "your first time going live you can co-host with people to gain more views and more engagements" });
+    } catch (e) {
+      try { if (media) { if (media.getTracks) media.getTracks().forEach((t) => t.stop()); else media.forEach((t) => { t.stop(); t.close(); }); } } catch (er) {}
+      say("lvSetupErr", /relation|schema cache|does not exist/i.test(errMsg(e)) ? "Live isn't set up yet. Run live.sql in Supabase first." : errMsg(e));
+    }
+    btn.disabled = false;
+  };
+
+  // ---------- comments ----------
+  function addComment(c) {
+    if (!c || seen.has(c.id)) return; seen.add(c.id);
+    if (R && c.user_id) { if (R.muted.has(c.user_id)) return; R.commenters.set(c.user_id, { id: c.user_id, name: c.username, avatar: c.avatar_url }); }
+    const box = $id("lvChat"), d = document.createElement("div");
+    d.className = "lv-cm"; if (c.user_id) d.dataset.u = c.user_id;
+    d.innerHTML = `<div class="lv-av${c.username === "mixo_team" ? " team" : ""}">${av(c.avatar_url, c.username)}</div><div class="lv-ct"><b>${c.username === "mixo_team" ? "mixo_team" : "@" + esc(c.username)}</b><p>${esc(c.body)}</p></div>`;
+    if (R && !R.isHost) heart();
+    box.appendChild(d);
+    while (box.children.length > 60) box.removeChild(box.firstChild);
+    box.scrollTop = box.scrollHeight;
+  }
+  $id("lvForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const inp = $id("lvMsg"), body = inp.value.trim();
+    if (!body || !R) return;
+    if (R.iMuted) return note("The host muted you.");
+    inp.value = "";
+    const p = MIXO.profile || {};
+    const { data, error } = await sb.from("live_comments").insert({ live_id: R.id, user_id: me(), username: p.username || "user", avatar_url: p.avatar_url || null, body }).select().single();
+    if (error) { if (/row-level|violates/i.test(errMsg(error))) liveEnded(); return; }
+    addComment(data);
+  };
+
+  // ---------- gifts ----------
+  $id("lvGiftGrid").innerHTML = GIFTS.map((g) => `<button type="button" class="lv-g" data-g="${g.id}"><em>${g.e}</em><span>${g.name}</span><small>${g.coins}</small></button>`).join("");
+  $id("lvGiftGrid").onclick = (e) => {
+    const b = e.target.closest(".lv-g"); if (!b) return;
+    $$(".lv-g", $id("lvGiftGrid")).forEach((x) => x.classList.toggle("on", x === b));
+    R.sel = b.dataset.g; say("lvGiftErr", "");
+  };
+  $id("lvGiftBtn").onclick = () => { R.sel = null; $$(".lv-g").forEach((x) => x.classList.remove("on")); say("lvGiftErr", ""); $id("lvGiftSheet").classList.remove("hidden"); loadWallet(); };
+  $id("lvGiftSheet").onclick = (e) => { if (e.target === $id("lvGiftSheet")) $id("lvGiftSheet").classList.add("hidden"); };
+  $id("lvGiftWallet").onclick = openWallet;
+  $id("lvSendGift").onclick = async () => {
+    if (!R || !R.sel) return say("lvGiftErr", "Pick a gift first.");
+    const btn = $id("lvSendGift"); btn.disabled = true;
+    const { data, error } = await sb.rpc("send_gift", { p_live: R.id, p_gift: R.sel });
+    btn.disabled = false;
+    if (error) return say("lvGiftErr", errMsg(error));
+    wallet = data; setBal(); say("lvGiftErr", "");
+    if (gift(R.sel).coins >= 100) $id("lvGiftSheet").classList.add("hidden");
+  };
+
+  function onGift(g) {
+    if (!R || seen.has("g" + g.id)) return; seen.add("g" + g.id);
+    const t = gift(g.gift_id);
+    if (R.isHost) R.earned += g.coins;
+    const fx = $id("lvFx");
+    // banner
+    const b = document.createElement("div");
+    b.className = "lv-gb"; b.style.marginBottom = ((R.fxN++ % 3) * 54) + "px";
+    b.innerHTML = `<div class="lv-av">${esc((g.sender_name || "?")[0].toUpperCase())}</div><div><b>${esc(g.sender_name)}</b><span>sent ${t.name}</span></div><em>${t.e}</em>`;
+    fx.appendChild(b); setTimeout(() => b.remove(), 3300);
+    // floating emojis
+    const n = g.coins >= 100 ? 0 : Math.min(8, 3 + Math.floor(g.coins / 5));
+    for (let i = 0; i < n; i++) {
+      const f = document.createElement("span");
+      f.className = "lv-fl"; f.textContent = t.e;
+      f.style.right = (8 + Math.random() * 60) + "px";
+      f.style.setProperty("--dx", (Math.random() * 80 - 40) + "px"); f.style.setProperty("--rot", (Math.random() * 60 - 30) + "deg");
+      f.style.animationDelay = (i * 120) + "ms";
+      fx.appendChild(f); setTimeout(() => f.remove(), 3200);
+    }
+    // big gifts: full-screen show
+    if (g.coins >= 100) {
+      const big = document.createElement("div"); big.className = "lv-bg";
+      const cols = ["#ffd24a", "#ff3a5e", "#46d3ff", "#8a5bff", "#fff"];
+      let parts = "";
+      for (let i = 0; i < 26; i++) { const a = Math.random() * 6.283, r = 90 + Math.random() * 160; parts += `<i class="p" style="--x:${Math.cos(a) * r}px;--y:${Math.sin(a) * r}px;--c:${cols[i % 5]}"></i>`; }
+      big.innerHTML = `${parts}<span class="e">${t.e}</span><span class="t">${esc(g.sender_name)} sent ${t.name}!</span>`;
+      fx.appendChild(big); setTimeout(() => big.remove(), 3300);
+    }
+  }
+
+  // ---------- wallet + withdrawals ----------
+  async function loadHistory() {
+    try {
+      const { data } = await sb.from("withdraw_requests").select("amount,status,created_at").order("created_at", { ascending: false }).limit(10);
+      $id("lvWHist").innerHTML = (data && data.length) ? "<b>Your requests</b>" + data.map((r) => `<div><span>${new Date(r.created_at).toLocaleDateString()}</span><span>${r.amount} coins</span><span>${r.status}</span></div>`).join("") : "";
+    } catch (e) {}
+  }
+  function openWallet() { say("lvWErr", ""); say("lvWErr2", ""); $id("lvWallet").classList.remove("hidden"); loadWallet(); loadHistory(); }
+  $id("lvWX").onclick = () => $id("lvWallet").classList.add("hidden");
+  $id("lvWallet").onclick = (e) => { if (e.target === $id("lvWallet")) $id("lvWallet").classList.add("hidden"); };
+  $id("lvFree").onclick = async () => {
+    const { data, error } = await sb.rpc("claim_free_coins");
+    if (error) return say("lvWErr", errMsg(error));
+    wallet = data; setBal(); say("lvWErr", "50 coins added!", true);
+  };
+  $id("lvWSend").onclick = async () => {
+    const amt = parseInt($id("lvWAmt").value, 10);
+    if (!amt) return say("lvWErr2", "Enter an amount.");
+    const btn = $id("lvWSend"); btn.disabled = true;
+    const { data, error } = await sb.rpc("request_withdraw", { p_amount: amt, p_method: $id("lvWMethod").value.trim() || "Other", p_details: $id("lvWDet").value.trim() });
+    btn.disabled = false;
+    if (error) return say("lvWErr2", errMsg(error));
+    wallet = data; setBal(); $id("lvWAmt").value = ""; say("lvWErr2", "Request sent. We'll pay you soon.", true); loadHistory();
+  };
+
+
+  // ---------- studio: camera, filters, flip, camera / mobile gaming (before going live) ----------
+  const ST = { fx: null, mode: "cam", filter: "original" };
+  async function startSource() {
+    if (ST.fx) { ST.fx.stop(); ST.fx = null; }
+    $id("lvStStage").querySelectorAll("canvas").forEach((n) => n.remove());
+    const msg = $id("lvStMsg"), game = ST.mode === "game"; msg.classList.add("hidden");
+    ["lvStFx", "lvStFlip", "lvStFix"].forEach((i) => $id(i).classList.toggle("hidden", game));
+    try {
+      let raw;
+      if (game) {
+        if (!navigator.mediaDevices.getDisplayMedia) { msg.textContent = "Mobile game streaming can't run in a phone browser. It needs the MIXO app. On a computer you can share your screen here."; msg.classList.remove("hidden"); return; }
+        raw = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      } else raw = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1440 }, height: { ideal: 1080 } }, audio: false });
+      ST.fx = window.LiveFX.create(raw, { screen: game });
+      $id("lvStStage").appendChild(ST.fx.canvas); if (!game) ST.fx.set(ST.filter);
+    } catch (e) { msg.textContent = game ? "Screen sharing was cancelled. Tap Mobile gaming to try again." : "Allow camera access to go live."; msg.classList.remove("hidden"); }
+  }
+  function closeStudio() { if (ST.fx) { ST.fx.stop(); ST.fx = null; } $id("lvSetup").classList.add("hidden"); }
+  $id("lvGo").onclick = () => { ST.mode = "cam"; say("lvSetupErr", ""); $id("lvSetup").classList.remove("hidden"); startSource(); };
+  $id("lvSetupX").onclick = closeStudio;
+  $id("lvStFlip").onclick = () => ST.fx && ST.fx.flip();
+  $id("lvStFix").onclick = () => ST.fx && ST.fx.rotate();
+  $id("lvStFx").innerHTML = (window.LiveFX ? window.LiveFX.list : []).map((f, i) => `<button type="button" class="lv-fxi${i ? "" : " on"}" data-f="${f.id}"><img src="${window.LiveFX.thumb(f.id)}" alt=""><span>${f.name}</span></button>`).join("");
+  $id("lvStFx").onclick = (e) => { const b = e.target.closest(".lv-fxi"); if (!b) return; ST.filter = b.dataset.f; $$("#lvStFx .lv-fxi").forEach((x) => x.classList.toggle("on", x === b)); if (ST.fx) ST.fx.set(ST.filter); };
+
+  // ---------- hearts ----------
+  function heart() {
+    const f = document.createElement("span"); f.className = "lv-fl lv-ht"; f.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 21s-8-5.3-8-11a4.5 4.5 0 0 1 8-2.7A4.5 4.5 0 0 1 20 10c0 5.7-8 11-8 11z" fill="url(#lvhg)"/></svg>';
+    f.style.right = (10 + Math.random() * 40) + "px"; f.style.setProperty("--dx", (Math.random() * 60 - 30) + "px"); f.style.setProperty("--rot", (Math.random() * 40 - 20) + "deg");
+    $id("lvFx").appendChild(f); setTimeout(() => f.remove(), 3200);
+  }
+  let tapAt = 0, streak = false;
+  const riseHeart = () => {
+    const h = document.createElement("div"); h.className = "lv-rise";
+    h.innerHTML = '<svg viewBox="0 0 24 24"><use href="#i-love"/></svg>';
+    h.style.right = 14 + Math.random() * 36 + "px"; h.style.setProperty("--dx", Math.random() * 40 - 20 + "px");
+    $id("lvFx").appendChild(h); setTimeout(() => h.remove(), 2600);
+  };
+  $id("lvRoom").addEventListener("click", (e) => {
+    if (e.target.closest("button,input,form,.lv-sheet,.lv-cm,.lv-ended,.lv-pill,.lv-emos")) return;
+    const now = Date.now(), quick = now - tapAt < 400; tapAt = now;
+    if (!quick) { streak = false; return; }
+    riseHeart(); if (!streak) setTimeout(riseHeart, 120);
+    streak = true; tapFeel();
+  });
+  const emo = document.createElement("div"); emo.className = "lv-emos hidden";
+  emo.innerHTML = "😀 😃 😄 😁 😆 😅 🤣 😂 🙂 😉 😊 😇 🥰 😍 🤩 😘 😋 😜 🤪 🤗 🤭 🤔 😐 😏 🙄 😬 😌 😴 🥳 😎 🤓 🥺 😢 😭 😤 😡 🤯 😱 😳 🥵 👍 👎 👏 🙌 🙏 💪 👋 🤝 ✌️ 🤞 👌 🫶 ❤️ 🧡 💛 💚 💙 💜 🖤 💔 💕 💯 🔥 ✨ 🎉 🎁 🌹 👑 💎 ⭐ 👀 💀".split(" ").map((x) => `<span>${x}</span>`).join("");
+  $id("lvForm").before(emo);
+  $id("lvEmo").onclick = () => emo.classList.toggle("hidden");
+  emo.onclick = (e) => { if (e.target.tagName === "SPAN") $id("lvMsg").value += e.target.textContent; };
+  $id("lvMsg").addEventListener("focus", () => emo.classList.add("hidden"));
+
+  function modSheet(html) { $id("lvMenuBody").innerHTML = html; $id("lvMenu").classList.remove("hidden"); }
+  const modBtn = (act, id, lab) => `<button type="button" data-a="${act}" data-u="${id}">${lab}</button>`;
+  $id("lvChat").addEventListener("click", (e) => {
+    const row = e.target.closest(".lv-cm"); if (!row) return; e.stopPropagation();
+    const id = row.dataset.u; if (!R || !id || id === me()) return;
+    const p = R.commenters.get(id); if (!p) return;
+    modSheet(`<h4>@${esc(p.name)}</h4><div class="lv-pr">${modBtn("follow", id, "Follow")}${R.isHost ? modBtn("mute", id, R.muted.has(id) ? "Unmute" : "Mute") + modBtn("block", id, BL().has(id) ? "Unblock" : "Block") : ""}</div>`);
+  });
+  $id("lvViewers").parentElement.addEventListener("click", () => {
+    if (!R) return;
+    const list = people();
+    modSheet("<h4>Watching now</h4>" + (list.map((p) => `<div class="lv-pr"><div class="lv-av">${av(p.avatar, p.name)}</div><b>@${esc(p.name)}</b>${R.isHost ? modBtn("mute", p.id, R.muted.has(p.id) ? "Unmute" : "Mute") + modBtn("block", p.id, BL().has(p.id) ? "Unblock" : "Block") : ""}</div>`).join("") || '<p class="lv-none">No one is here yet.</p>'));
+  });
+
+  const liveOpt = document.querySelector('#sheet [data-kind="live"]');
+  liveOpt.addEventListener("click", (e) => { e.stopImmediatePropagation(); $id("sheet").classList.add("hidden"); quietFeed(); pauseAll(); $id("lvGo").click(); }, true);
+
+  const hush = new MutationObserver(() => { if (liveOpen()) { killMedia("#lvRoom,#lvSetup,#callUI"); quietFeed(); pauseAll(); } });
+  ["lvHub", "lvSetup", "lvRoom"].forEach((i) => hush.observe($id(i), { attributes: true, attributeFilter: ["class"] }));
+
+  // ---------- host tools (the three dots): co-host, voice, effects, mute, block ----------
+  const BL = () => { try { return new Set(JSON.parse(localStorage.getItem("mixo_lv_blocked") || "[]")); } catch (e) { return new Set(); } };
+  const saveBL = (set) => { try { localStorage.setItem("mixo_lv_blocked", JSON.stringify([...set])); } catch (e) {} };
+  const note = (t) => (typeof toast === "function" ? toast(t) : warn(t));
+  function people() {
+    const m = new Map();
+    if (R && R.ch) Object.values(R.ch.presenceState()).forEach((a) => a.forEach((p) => { if (p.id && p.id !== me()) m.set(p.id, { id: p.id, name: p.u || "user" }); }));
+    if (R) R.commenters.forEach((v, k) => { if (k !== me()) m.set(k, v); });
+    return [...m.values()];
+  }
+  function sendMod(act, u, on) { try { R.ch.send({ type: "broadcast", event: "mod", payload: { act, u, on } }); } catch (e) {} }
+  function peopleRows(act) {
+    const list = people(), bl = BL();
+    if (!list.length) return '<p class="lv-none">No one is here yet.</p>';
+    return list.map((p) => { const on = act === "mute" ? R.muted.has(p.id) : act === "block" ? bl.has(p.id) : false; const lab = act === "cohost" ? "Invite" : act === "mute" ? (on ? "Unmute" : "Mute") : (on ? "Unblock" : "Block");
+      return `<div class="lv-pr"><div class="lv-av">${av(p.avatar, p.name)}</div><b>@${esc(p.name)}</b><button type="button" class="${on ? "on" : ""}" data-a="${act}" data-u="${p.id}">${lab}</button></div>`; }).join("");
+  }
+  function openMenu(view) {
+    const b = $id("lvMenuBody"), L = window.LiveFX, au = R && R.fx && R.fx.au; $id("lvMenu").classList.remove("hidden");
+    const grid = (arr, k, cur, ico) => `<div class="lv-mg">${arr.map((x) => `<button type="button" class="${cur === x[0] ? "on" : ""}" data-${k}="${x[0]}"><em>${icon(ico || x[1])}</em><span>${x[2]}</span></button>`).join("")}</div>`;
+    const back = '<button type="button" class="lv-mb" data-v="">‹ Back</button>';
+    if (!view) b.innerHTML = '<div class="lv-head"><svg class="mx-logo" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 14h20M36 14h4M8 34h4M20 34h20"/><circle cx="32" cy="14" r="5"/><circle cx="16" cy="34" r="5"/></svg><h4>LIVE TOOLS</h4></div>' + grid([["cohost", "users", "Co-host"], ["voice", "mic", "Voice changer"], ["sfx", "music", "Sound effects"], ["flip", "flip", "Flip camera"]], "v");
+    else if (view === "voice") b.innerHTML = back + "<h4>Voice changer</h4>" + (au ? grid(L.voices, "voice", R.voice || "normal", "mic") : '<p class="lv-none">Voice tools need live video connected.</p>');
+    else if (view === "sfx") b.innerHTML = back + "<h4>Sound effects</h4>" + (au ? grid(L.sfx, "sfx", null, "music") : '<p class="lv-none">Sound effects need live video connected.</p>');
+    else b.innerHTML = back + `<h4>${view === "cohost" ? "Invite a co-host" : view === "mute" ? "Mute people" : "Block people"}</h4><div id="lvPpl">${peopleRows(view)}</div>`;
+    b.dataset.view = view || "";
+  }
+  $id("lvFxBtn").onclick = () => openMenu("");
+  $id("lvMenu").onclick = (e) => {
+    if (e.target === $id("lvMenu")) return $id("lvMenu").classList.add("hidden");
+    const t = e.target.closest("button"); if (!t || !R) return; const d = t.dataset, au = R.fx && R.fx.au;
+    if (d.v !== undefined && !t.dataset.a) {
+      if (d.v === "filters") { $id("lvMenu").classList.add("hidden"); $id("lvFxSheet").classList.remove("hidden"); } else if (d.v === "flip") { R.fx && R.fx.flip(); $id("lvMenu").classList.add("hidden"); } else openMenu(d.v); return;
+    }
+    if (d.voice && au) { au.setVoice(d.voice); R.voice = d.voice; openMenu("voice"); return; }
+    if (d.sfx && au) { au.sfx(d.sfx); return; }
+    if (d.a) {
+      if (d.a === "follow") { sb.from("follows").insert({ following_id: d.u }).then((r) => note(r.error && r.error.code !== "23505" ? "Couldn't follow." : "Following.")); return; }
+      if (d.a === "cohost") { sendMod("invite", d.u, true); note("Invite sent."); return; }
+      if (d.a === "mute") { R.muted.has(d.u) ? R.muted.delete(d.u) : R.muted.add(d.u); sendMod("mute", d.u, R.muted.has(d.u)); }
+      if (d.a === "block") { const bl = BL(); bl.has(d.u) ? bl.delete(d.u) : bl.add(d.u); saveBL(bl); sendMod("block", d.u, bl.has(d.u)); }
+      $id("lvMenu").classList.add("hidden"); note(t.textContent + "d.");
+    }
+  };
+  function onMod(p) {
+    if (!R || !p) return;
+    if (p.act === "mute") { p.on ? R.muted.add(p.u) : R.muted.delete(p.u); if (p.u === me()) { R.iMuted = !!p.on; $id("lvMsg").placeholder = p.on ? "The host muted you" : "Say something..."; note(p.on ? "The host muted you." : "You can comment again."); } }
+    else if (p.act === "block" && p.on && p.u === me()) { note("The host removed you from this live."); leaveRoom(); }
+    else if (p.act === "invite" && p.u === me() && !R.isHost && window.confirm("The host invited you to co-host. Join?")) becomeCohost();
+  }
+  async function becomeCohost() {
+    if (!agoraOn() || !R || !R.client) return note("Co-hosting needs live video connected.");
+    try {
+      const fx = window.LiveFX.create(await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1440 }, height: { ideal: 1080 } }, audio: false }));
+      fx.au = window.LiveFX.audio(await navigator.mediaDevices.getUserMedia({ audio: true, video: false }));
+      await R.client.setClientRole("host");
+      const tr = [window.AgoraRTC.createCustomAudioTrack({ mediaStreamTrack: fx.au.track }), window.AgoraRTC.createCustomVideoTrack({ mediaStreamTrack: fx.track, encoderConfig: "720p_2" })];
+      R.tracks = tr; R.fx = fx; tile("lvTme", fx.canvas); await R.client.publish(tr);
+    } catch (e) { note("Couldn't start co-hosting."); }
+  }
+
+  setInterval(() => { try { if (["lvHub", "lvSetup", "lvRoom"].some((i) => !$id(i).classList.contains("hidden"))) quietFeed(); } catch (e) {} }, 500);
+  window.mixoOpenLive = openHub;
+})();
+// tap feedback (vibration + soft tick), can be switched off in Settings
+const tapOn = () => localStorage.getItem("mixoTapFeel") !== "off";
+function tapFeel() {
+  if (!tapOn()) return;
+  if (navigator.vibrate) navigator.vibrate(12);
+  else { const l = document.createElement("label"); l.style.display = "none"; l.innerHTML = '<input type="checkbox" switch>'; document.head.appendChild(l); l.click(); l.remove(); }
+  const c = mxCtx(); if (!c) return;
+  const o = c.createOscillator(), g = c.createGain(), t = c.currentTime;
+  o.frequency.value = 900; g.gain.setValueAtTime(0.08, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+  o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + 0.06);
+}
+(() => {
+  const b = document.createElement("button"); b.type = "button"; b.className = "tapset";
+  const paint = () => { b.textContent = "Tap feedback: " + (tapOn() ? "On" : "Off"); };
+  b.onclick = () => { localStorage.setItem("mixoTapFeel", tapOn() ? "off" : "on"); paint(); tapFeel(); };
+  paint(); $("#settingsPg").appendChild(b);
+})();
+// swipe left-to-right = press the back button that is on top
+let sw = null;
+document.addEventListener("touchstart", (e) => {
+  const t = e.touches[0];
+  sw = e.touches.length > 1 || e.target.closest("input,textarea,.bw,#lvRoom,#lvSetup,#callUI,#connect,[id^=crop]") ? null : { x: t.clientX, y: t.clientY, at: Date.now(), el: e.target };
+}, { passive: true });
+document.addEventListener("touchend", (e) => {
+  if (!sw) return;
+  const t = e.changedTouches[0], dx = t.clientX - sw.x, dy = Math.abs(t.clientY - sw.y);
+  if (dx < 80 || dy > 50 || Date.now() - sw.at > 600) return;
+  for (let el = sw.el; el && el !== document.body; el = el.parentElement) if (el.scrollLeft > 0) return;
+  const back = [...document.querySelectorAll('[id$="Back"],[aria-label="Back"],#vcClose,#lvHubX')].find((n) => {
+    const r = n.getBoundingClientRect(); if (!r.width) return false;
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return top && n.contains(top);
+  });
+  if (back) back.click();
+}, { passive: true });
