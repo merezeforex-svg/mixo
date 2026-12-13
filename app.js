@@ -650,6 +650,153 @@ const setRing = (p) => { $("#camProg").style.strokeDashoffset = REC_C * (1 - Mat
 const camUi = (s) => { camEl.dataset.state = s; };
 function camFail(msg) { $("#camErrTxt").textContent = msg; $("#camErr").classList.remove("hidden"); }
 
+// ---------- lenses (free: MediaPipe face tracking + canvas art, no keys) ----------
+const MP = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3";
+const MP_MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+const TH = "https://cdn.jsdelivr.net/npm/three@0.160.0";
+const LENSES = [["", "None"], ["crown", "Crown"], ["shades", "Shades"], ["party", "Party"], ["phones", "Deer"], ["mask", "Mask"]];
+// 3D lens placement. f: model file. at: face point (top = forehead, eyes, ears).
+// w: model width in face-widths. a: which point of the model box sits on that face point [x,y,z] (0..1).
+// o: shift in face-widths [right, up, forward]. tilt: lean back (radians). Tweak these to adjust a lens.
+const LENS_CFG = {
+  crown:  { f: "lens_crown.glb",      at: "top",  w: 0.95, a: [0.5, 0, 0.5],    o: [0, 0.06, -0.4], tilt: -0.2 },
+  shades: { f: "lens_shades.glb",     at: "eyes", w: 1.05, a: [0.5, 0.5, 1],    o: [0, -0.02, 0.1], tilt: 0 },
+  party:  { f: "lens_party.glb",      at: "top",  w: 0.6,  a: [0.5, 0, 0.5],    o: [0, 0.1, -0.3],  tilt: -0.15 },
+  phones: { f: "lens_headphones.glb", at: "ears", w: 1.25, a: [0.5, 0.18, 0.5], o: [0, 0, -0.05],   tilt: 0 },
+  mask:   { f: "lens_mask.glb",       at: "eyes", w: 1.15, a: [0.5, 0.5, 0.6],  o: [0, 0, 0],       tilt: 0 },
+};
+const lens = { fl: null, file: "", busy: false, raf: 0, last: -1, res: null, T: null, gl: null, sc: null, cam3: null, loader: null, obj: {}, flipY: false, q: null, p: null, has: false };
+// self-sufficient: builds its own bar, canvas and CSS, so a new app.js alone is enough
+if (!$("#camLens")) { const d = document.createElement("div"); d.id = "camLens"; d.className = "cam-lens"; const bt = camEl.querySelector(".cam-bottom"); if (bt) bt.insertBefore(d, bt.firstChild); else camEl.appendChild(d); }
+if (!$("#camAr")) { const cv = document.createElement("canvas"); cv.id = "camAr"; cv.className = "cam-ar hidden"; camVid.after(cv); }
+if (!$("#lensCss")) {
+  const st = document.createElement("style"); st.id = "lensCss";
+  st.textContent = ".cam>video.hide{opacity:0}.cam-ar{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;background:#020618}.cam-ar.mirror{transform:scaleX(-1)}.cam-ar.hidden{display:none}.cam-lens{display:flex;gap:5px;max-width:100%;overflow-x:auto;padding:2px 4px;position:relative;z-index:5}.cam-lens button{flex:none;padding:8px 9px;border-radius:999px;font-weight:800;font-size:13px;color:#fff;background:rgba(10,30,110,.55);border:1.5px solid rgba(255,255,255,.25)}.cam-lens button.on{background:linear-gradient(90deg,#2f63ff,#19c8ff);border-color:transparent}.cam[data-state=rec] .cam-lens{opacity:0;pointer-events:none}#lensNote{position:fixed;left:50%;bottom:250px;transform:translateX(-50%);z-index:60;max-width:90%;padding:9px 16px;border-radius:16px;background:rgba(10,30,110,.95);color:#fff;font:700 13px system-ui,sans-serif;text-align:center;display:none}#lensNote.show{display:block}";
+  document.head.appendChild(st);
+}
+const lensBar = $("#camLens"), arCv = $("#camAr"), arCtx = arCv.getContext("2d");
+lensBar.innerHTML = LENSES.map((l, i) => `<button type="button" data-f="${l[0]}"${i ? "" : ' class="on"'}>${l[1]}</button>`).join("");
+async function lensInit() {
+  if (lens.fl) return lens.fl;
+  const m = await import(MP + "/vision_bundle.mjs");
+  const { FaceLandmarker, FilesetResolver } = m.FaceLandmarker ? m : m.default;
+  const fs = await FilesetResolver.forVisionTasks(MP + "/wasm");
+  const mk = (d) => FaceLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: MP_MODEL, delegate: d }, runningMode: "VIDEO", numFaces: 1, outputFacialTransformationMatrixes: true });
+  try { lens.fl = await mk("GPU"); } catch (e) { lens.fl = await mk("CPU"); }
+  return lens.fl;
+}
+async function lens3dInit() {
+  if (lens.T) return;
+  const [T, L, R] = await Promise.all([import(TH + "/+esm"), import(TH + "/examples/jsm/loaders/GLTFLoader.js/+esm"), import(TH + "/examples/jsm/environments/RoomEnvironment.js/+esm")]);
+  const gl = new T.WebGLRenderer({ alpha: true, antialias: true, premultipliedAlpha: true });
+  gl.setPixelRatio(1); gl.setClearColor(0x000000, 0); gl.toneMapping = T.ACESFilmicToneMapping;
+  const sc = new T.Scene();
+  sc.environment = new T.PMREMGenerator(gl).fromScene(new R.RoomEnvironment(), 0.04).texture;
+  const sun = new T.DirectionalLight(0xffffff, 1.4); sun.position.set(0.3, 1, 2);
+  sc.add(sun, new T.AmbientLight(0xffffff, 0.6));
+  lens.gl = gl; lens.sc = sc; lens.loader = new L.GLTFLoader(); lens.q = new T.Quaternion(); lens.p = new T.Vector3();
+  lens.cam3 = new T.OrthographicCamera(0, 1, 1, 0, -5000, 5000);
+  lens.T = T;
+}
+// finds a model next to index.html, else on the GitHub copy of the repo; refuses anything that is not a real .glb
+async function lensGlb(file) {
+  for (const base of ["", "https://cdn.jsdelivr.net/gh/merezeforex-svg/mixo@main/"]) {
+    try {
+      const r = await fetch(base + file);
+      if (!r.ok) continue;
+      const buf = await r.arrayBuffer();
+      if (new TextDecoder().decode(buf.slice(0, 4)) === "glTF") return buf;
+    } catch (e) {}
+  }
+  throw new Error(file + " not found. Put it in the same folder as index.html");
+}
+async function lens3dModel(name) {
+  if (lens.obj[name]) return lens.obj[name];
+  const T = lens.T, c = LENS_CFG[name];
+  const g = (await lens.loader.parseAsync(await lensGlb(c.f), "")).scene;
+  const box = new T.Box3().setFromObject(g), size = box.getSize(new T.Vector3());
+  g.position.set(-(box.min.x + c.a[0] * size.x), -(box.min.y + c.a[1] * size.y), -(box.min.z + c.a[2] * size.z));
+  const wrap = new T.Group(); wrap.add(g); wrap.rotation.x = c.tilt;
+  const pivot = new T.Group(); pivot.add(wrap); pivot.visible = false; lens.sc.add(pivot);
+  return (lens.obj[name] = { pivot, wrap, sx: size.x || 1, c });
+}
+function lensPts(lm, W, H) {
+  const P = (i) => ({ x: lm[i].x * W, y: H - lm[i].y * H });
+  const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const l = P(234), r = P(454), a = P(33), b = P(263);
+  return { u: Math.hypot(r.x - l.x, r.y - l.y), top: P(10), eyes: mid(a, b), ears: mid(l, r), roll: Math.atan2(b.y - a.y, b.x - a.x) };
+}
+// head turn/tilt from MediaPipe's face matrix; falls back to roll from the eyes
+function lensRot(res, roll) {
+  const T = lens.T, m = res && res.facialTransformationMatrixes && res.facialTransformationMatrixes[0];
+  if (!m) return new T.Quaternion().setFromEuler(new T.Euler(0, 0, roll));
+  const q = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().extractRotation(new T.Matrix4().fromArray(m.data)));
+  const rz = new T.Euler().setFromQuaternion(q, "YXZ").z;
+  if (Math.abs(roll) > 0.12) lens.flipY = rz * roll < 0;
+  if (lens.flipY) { q.x = -q.x; q.z = -q.z; }
+  return q;
+}
+function lens3dDraw(lm, res, W, H) {
+  const T = lens.T, gl = lens.gl, ob = lens.obj[lens.file];
+  if (!ob) return;
+  const p = lensPts(lm, W, H), c = ob.c, at = p[c.at], q = lensRot(res, p.roll), v = new T.Vector3(at.x, at.y, 0);
+  if (gl.domElement.width !== W || gl.domElement.height !== H) { gl.setSize(W, H, false); lens.cam3.right = W; lens.cam3.top = H; lens.cam3.updateProjectionMatrix(); }
+  if (!lens.has) { lens.q.copy(q); lens.p.copy(v); lens.has = true; } else { lens.q.slerp(q, 0.6); lens.p.lerp(v, 0.6); }
+  for (const k in lens.obj) lens.obj[k].pivot.visible = lens.obj[k] === ob;
+  ob.pivot.position.copy(lens.p); ob.pivot.quaternion.copy(lens.q);
+  ob.wrap.position.set(c.o[0] * p.u, c.o[1] * p.u, c.o[2] * p.u);
+  ob.wrap.scale.setScalar(c.w * p.u / ob.sx);
+  gl.render(lens.sc, lens.cam3);
+  arCtx.drawImage(gl.domElement, 0, 0, W, H);
+}
+function lensLoop() {
+  lens.raf = requestAnimationFrame(lensLoop);
+  if (!lens.file || !lens.fl || camVid.readyState < 2 || !camVid.videoWidth) return;
+  const W = camVid.videoWidth, H = camVid.videoHeight;
+  if (arCv.width !== W || arCv.height !== H) { arCv.width = W; arCv.height = H; }
+  arCtx.drawImage(camVid, 0, 0, W, H);
+  if (camVid.currentTime !== lens.last) { lens.last = camVid.currentTime; try { lens.res = lens.fl.detectForVideo(camVid, performance.now()); } catch (e) {} }
+  const lm = lens.res && lens.res.faceLandmarks && lens.res.faceLandmarks[0];
+  if (lm && lens.T) lens3dDraw(lm, lens.res, W, H); else lens.has = false;
+}
+function lensMark(f) { lensBar.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.f === f)); }
+function lensFeed() { arCv.classList.toggle("mirror", cam.facing === "user"); }
+let lensNoteT = 0;
+function lensNote(msg, ms) {
+  let n = $("#lensNote");
+  if (!n) { n = document.createElement("div"); n.id = "lensNote"; document.body.appendChild(n); }
+  n.textContent = msg; n.classList.add("show"); clearTimeout(lensNoteT);
+  if (ms) lensNoteT = setTimeout(() => n.classList.remove("show"), ms);
+}
+async function lensSet(f) {
+  if (lens.busy) return;
+  lens.busy = true; lensMark(f);
+  try {
+    if (!f) { lens.file = ""; arCv.classList.add("hidden"); camVid.classList.remove("hide"); }
+    else {
+      if (!lens.fl || !lens.T || !lens.obj[f]) lensNote("Loading lens… first time takes a few seconds");
+      await lensInit(); await lens3dInit(); await lens3dModel(f);
+      lens.file = f; lens.has = false; lensFeed();
+      arCv.classList.remove("hidden"); camVid.classList.add("hide");
+      if (!lens.raf) lensLoop();
+    }
+    lensMark(f); if (f) lensNote("", 1);
+  } catch (e) {
+    lens.file = ""; arCv.classList.add("hidden"); camVid.classList.remove("hide"); lensMark("");
+    lensNote("Lens error: " + ((e && e.message) || e), 9000);
+  }
+  lens.busy = false;
+}
+function lensShutdown() {
+  cancelAnimationFrame(lens.raf); lens.raf = 0; lens.file = "";
+  arCv.classList.add("hidden"); camVid.classList.remove("hide"); lensMark("");
+}
+function lensRecStream() {
+  if (!lens.file || arCv.classList.contains("hidden") || !arCv.captureStream) return cam.stream;
+  return new MediaStream([...arCv.captureStream(30).getVideoTracks(), ...cam.stream.getAudioTracks()]);
+}
+lensBar.onclick = (e) => { const b = e.target.closest("button"); if (b && !(cam.rec && cam.rec.state === "recording")) lensSet(b.dataset.f); };
+
 async function camStart() {
   camStop();
   const stream = await navigator.mediaDevices.getUserMedia({
@@ -660,6 +807,7 @@ async function camStart() {
   camVid.srcObject = stream;
   camVid.classList.toggle("mirror", cam.facing === "user");
   try { await camVid.play(); } catch (e) {}
+  lensFeed();
   const track = stream.getVideoTracks()[0];
   const caps = (track && track.getCapabilities && track.getCapabilities()) || {};
   cam.torch = false;
@@ -699,6 +847,7 @@ async function openCamera(opts) {
 }
 function camClose() {
   soundOff();
+  lensShutdown();
   if (cam.rec && cam.rec.state === "recording") { cam.rec.onstop = null; try { cam.rec.stop(); } catch (e) {} }
   cancelAnimationFrame(cam.raf);
   clearTimeout(cam.cd);
@@ -717,7 +866,7 @@ function camClose() {
 function camStartRec() {
   const mime = CAM_MIMES.find((m) => MediaRecorder.isTypeSupported(m)) || "";
   try {
-    cam.rec = new MediaRecorder(cam.stream, Object.assign({ videoBitsPerSecond: 3000000 }, mime ? { mimeType: mime } : {}));
+    cam.rec = new MediaRecorder(lensRecStream(), Object.assign({ videoBitsPerSecond: 3000000 }, mime ? { mimeType: mime } : {}));
   } catch (err) { return toast("This browser can't record video here."); }
   cam.chunks = [];
   cam.rec.ondataavailable = (e) => { if (e.data && e.data.size) cam.chunks.push(e.data); };
