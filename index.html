@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#06123a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="MIXO">
-<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="48x48" href="favicon-48.png">
 <link rel="manifest" href="manifest.webmanifest">
@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,800;1,8..60,400&display=swap" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@1,700;1,800;1,900&family=Roboto:wght@500;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=54">
+<link rel="stylesheet" href="style.css?v=55">
 </head>
 <body>
 
@@ -64,6 +64,7 @@
 <symbol id="i-flip" viewBox="0 0 24 24"><path d="M4 11a8 8 0 0 1 14-4l2 2M20 13a8 8 0 0 1-14 4l-2-2"/><path d="M20 4v5h-5M4 20v-5h5"/></symbol>
 <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5.5 13.5H11L10 21l8-10.5h-5.5z"/></symbol>
 <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 1.5M9.5 3h5"/></symbol>
+<symbol id="i-fx" viewBox="0 0 24 24"><circle cx="9" cy="9" r="5.2"/><circle cx="15.5" cy="9.5" r="5.2"/><circle cx="12" cy="15.5" r="5.2"/></symbol>
 <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></symbol>
 <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l.9 12.5h9.2L17.5 7M10 11v5.5M14 11v5.5"/></symbol>
 <symbol id="i-cmreply" viewBox="0 0 24 24"><path d="M9.5 6.5 4.5 11.5l5 5M4.5 11.5h8.2a6.3 6.3 0 0 1 6.3 6.3v.7"/></symbol>
@@ -379,7 +380,7 @@
         <textarea name="caption" id="postCap" maxlength="150" placeholder="Add description..."></textarea>
         <div class="vpick" id="postPick">
           <video id="postVid" class="hidden" muted loop playsinline></video>
-          <span class="pp-prev">Preview</span>
+          <button type="button" class="pp-prev" id="ppPreview">Preview</button>
           <div class="vph"><svg class="ic big"><use href="#i-video"/></svg><span>Choose a video</span></div>
         </div>
       </div>
@@ -404,6 +405,7 @@
       </div>
     </form>
   </div>
+  <div id="vpPrev" class="vpprev hidden"></div>
   <div id="photoSheet" class="sheet hidden">
     <form class="panel form" id="photoForm" novalidate>
       <h3>New photo</h3>
@@ -602,7 +604,9 @@
     <button type="button" class="rb" id="camFlip"><span class="cbtn"><svg class="ic"><use href="#i-flip"/></svg></span>Flip</button>
     <button type="button" class="rb hidden" id="camFlash"><span class="cbtn"><svg class="ic"><use href="#i-bolt"/></svg></span>Flash</button>
     <button type="button" class="rb" id="camTimer"><span class="cbtn"><svg class="ic"><use href="#i-timer"/></svg></span>Timer</button>
+    <button type="button" class="rb" id="camFilter"><span class="cbtn"><svg class="ic"><use href="#i-fx"/></svg></span>Filters</button>
   </div>
+  <div class="cam-fx hidden" id="camFx"><div class="fx-row" id="fxRow"></div></div>
   <div class="cam-time hidden" id="camTime">0:00</div>
   <div class="cam-count hidden" id="camCount">3</div>
   <div class="cam-bottom">
@@ -615,10 +619,17 @@
   </div>
   <div class="cam-review hidden" id="camReview">
     <video id="camRevVid" playsinline loop></video>
+    <button type="button" class="rv-back" id="camRevBack" aria-label="Back"><svg class="ic"><use href="#i-back"/></svg></button>
+    <div class="rv-tools" id="rvTools">
+      <button type="button" class="rb" data-t="edit"><span class="cbtn"><svg class="ic"><use href="#i-edit"/></svg></span>Edit</button>
+      <button type="button" class="rb" data-t="text"><span class="cbtn aa">Aa</span>Text</button>
+      <button type="button" class="rb" data-t="fx"><span class="cbtn"><svg class="ic"><use href="#x-star"/></svg></span>Effects</button>
+      <button type="button" class="rb" data-t="filter" id="rvFilter"><span class="cbtn"><svg class="ic"><use href="#i-fx"/></svg></span>Filter</button>
+    </div>
     <div class="rv-bar">
-      <button type="button" class="pbtn line" id="camRetake">Retake</button>
-      <button type="button" class="pbtn line" id="camStory">Your Story</button>
-      <button type="button" class="pbtn main" id="camNext">Next</button>
+      <button type="button" class="rv-b" id="camRetake">Retake</button>
+      <button type="button" class="rv-b" id="camStory">Story</button>
+      <button type="button" class="rv-b go" id="camNext">Next<svg class="ic"><use href="#i-chev"/></svg></button>
     </div>
   </div>
   <div class="cam-err hidden" id="camErr">
@@ -661,6 +672,15 @@
 <div id="vcSheet" class="vcs hidden">
   <button type="button" class="vc-x" id="vcClose" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
   <div class="vcard" id="vcCard"></div>
+</div>
+
+<div id="rcSheet" class="rcs hidden">
+  <div class="rc-box">
+    <h3>View comment</h3>
+    <div id="rcBody"></div>
+    <button type="button" class="rc-pill" id="rcGo">View comment</button>
+    <button type="button" class="rc-pill cancel" id="rcCancel">Cancel</button>
+  </div>
 </div>
 
 <div id="sndPick" class="sheet hidden">
@@ -851,5 +871,5 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script src="livefx.js?v=3"></script>
-<script src="app.js?v=56"></script>
+<script src="app.js?v=57"></script>
 </body>

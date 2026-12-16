@@ -334,9 +334,33 @@ $("#sheet").onclick = (e) => {
 
 // ONE rule for every video / sound in the app (Agora audio does not go through this)
 function liveOpen() { return ["lvHub", "lvSetup", "lvRoom"].some((i) => { const e = document.getElementById(i); return e && !e.classList.contains("hidden"); }); }
+// ---------- filters (color looks). The chosen look is saved in the video link as #fx=name and applied when it plays ----------
+const FX = [
+  ["orig", "Original", ""],
+  ["vivid", "Vivid", "saturate(1.45) contrast(1.08)"],
+  ["warm", "Warm", "sepia(.22) saturate(1.3) hue-rotate(-8deg) brightness(1.04)"],
+  ["cool", "Cool", "saturate(1.1) hue-rotate(14deg) brightness(1.02) contrast(1.05)"],
+  ["sunset", "Sunset", "sepia(.35) saturate(1.7) hue-rotate(-22deg) contrast(1.05)"],
+  ["dream", "Dream", "brightness(1.08) contrast(.9) saturate(1.3) blur(.5px)"],
+  ["fade", "Fade", "contrast(.85) brightness(1.1) saturate(.75)"],
+  ["vintage", "Vintage", "sepia(.5) contrast(.95) brightness(1.05) saturate(1.2)"],
+  ["neon", "Neon", "saturate(1.9) contrast(1.2) hue-rotate(-12deg)"],
+  ["mono", "Mono", "grayscale(1) contrast(1.1)"],
+  ["noir", "Noir", "grayscale(1) contrast(1.5) brightness(.9)"]
+];
+const FX_CSS = {};
+FX.forEach((f) => { if (f[2]) FX_CSS[f[0]] = f[2]; });
+const fxOf = (u) => { const m = /#fx=([a-z]+)/.exec(String(u || "")); return m && FX_CSS[m[1]] ? m[1] : ""; };
+const fxStyle = (u) => { const f = fxOf(u); return f ? ` style="filter:${FX_CSS[f]}"` : ""; };
+// comments or the camera are open: the Home videos stay silent (no matter where you tap)
+function hushOn() {
+  const c = document.getElementById("comSheet"), m = document.getElementById("cam");
+  return !!((c && !c.classList.contains("hidden")) || (m && !m.classList.contains("hidden")));
+}
 function mediaAllowed(el) {
   if (el && el.srcObject) return true;   // camera, call and live streams
   if (document.hidden || liveOpen()) return false;
+  if (hushOn() && el && ((el.closest && el.closest("#feed,#vcCard")) || (el.dataset && el.dataset.feed === "1"))) return false;
   if (el && el.closest && el.closest("#feed") && !document.getElementById("home").classList.contains("on")) return false;
   if (el && el.closest && el.closest("#feed")) { const sr = document.getElementById("mxSearch"); if (sr && !sr.classList.contains("hidden")) return false; }   // search is open: Home stays silent
   return true;
@@ -401,6 +425,7 @@ function mxGet(vid, create = true) {
   const fbStart = () => {
     if (!m.url || vid.paused) return;
     if (!m.aud) { m.aud = new Audio(); m.aud.preload = "auto"; }
+    m.aud.dataset.feed = vid.closest && vid.closest("#feed,#vcCard") ? "1" : "";
     if (m.aud.getAttribute("src") !== m.url) m.aud.src = m.url;
     try { m.aud.currentTime = vid.currentTime; } catch (e) {}
     m.aud.volume = Math.min(1, Math.max(0, m.sv)); m.aud.muted = vid.muted;
@@ -483,7 +508,7 @@ function mxPrep(vid) {
 
 // ---------- post a video ----------
 const postSheet = $("#postSheet"), postVid = $("#postVid"), postMsg = $("#postMsg");
-let picked = null, uploading = false;
+let picked = null, uploading = false, postFx = "";
 const po = { loc: "", link: "", vis: "everyone", comments: true, share: false };
 const VIS = { everyone: "Everyone can view this post", followers: "Only followers can view this post", me: "Only you can view this post" };
 function paintRows() {
@@ -546,7 +571,7 @@ $("#postSound").onclick = (e) => {
 };
 
 function resetPost() {
-  picked = null;
+  picked = null; postFx = ""; postVid.style.filter = "";
   pm.sound = null; pm.sv = 1; pm.vv = 1;
   po.loc = ""; po.link = ""; po.vis = "everyone"; po.comments = true; po.share = false; paintRows();
   { const m = mxGet(postVid, false); if (m) { m.setSound(""); m.setVols(1, 1); } }
@@ -571,12 +596,14 @@ function closePost() {
 }
 $("#postCancel").onclick = closePost;
 postSheet.onclick = (e) => { if (e.target.id === "postSheet") closePost(); };
-$("#postPick").onclick = () => $("#postFile").click();
+$("#postPick").onclick = () => (picked ? openPostPreview() : $("#postFile").click());
+$("#ppPreview").onclick = (e) => { e.stopPropagation(); openPostPreview(); };
 
 $("#postFile").onchange = (e) => {
   const file = e.target.files[0];
   e.target.value = "";
   if (!file) return;
+  if (!camEl.classList.contains("hidden")) return camPickFile(file);
   if (postSheet.classList.contains("hidden")) { camClose(); openPost(); }
   handleVideoFile(file);
 };
@@ -584,6 +611,7 @@ $("#camNative").onchange = (e) => {
   const file = e.target.files[0];
   e.target.value = "";
   if (!file) return;
+  if (!camEl.classList.contains("hidden")) return camPickFile(file);
   camClose();
   openPost();
   handleVideoFile(file);
@@ -602,6 +630,7 @@ function handleVideoFile(file) {
     if (postVid.src) URL.revokeObjectURL(postVid.src);
     postVid.src = URL.createObjectURL(file);
     postVid.classList.remove("hidden");
+    postFx = file._fx || ""; postVid.style.filter = FX_CSS[postFx] || "";
     $("#postPick").classList.add("has");
     pm.sound = file._sound ? { id: file._sound.id, name: file._sound.name, url: file._sound.url } : null;
     pm.sv = 1;
@@ -615,44 +644,18 @@ function handleVideoFile(file) {
   probe.src = url;
 }
 
-$("#postForm").addEventListener("submit", async (e) => {
+$("#postForm").addEventListener("submit", (e) => {
   e.preventDefault();
   if (!picked) { postMsg.textContent = "Choose a video first."; return; }
-  const btn = $("#postSubmit");
-  btn.disabled = true;
-  uploading = true;
-  postMsg.textContent = "Uploading... keep this open.";
-  let path = "";
-  try {
-    const ext = (picked.name.split(".").pop() || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "") || "mp4";
-    path = MIXO.user.id + "/" + Date.now() + "." + ext;
-    const up = await sb.storage.from("videos").upload(path, picked, { cacheControl: "31536000", contentType: picked.type || "video/mp4" });
-    if (up.error) throw up.error;
-    const url = sb.storage.from("videos").getPublicUrl(path).data.publicUrl;
-    const row = { user_id: MIXO.user.id, type: "video", caption: e.target.caption.value.trim(), media_url: url };
-    if (pm.sound) { row.sound_id = pm.sound.id; row.sound_vol = pm.sv; }
-    if (pm.sound || pm.vv !== 1) row.video_vol = pm.vv;
-    const opt = {};
-    if (po.loc) opt.location = po.loc;
-    if (po.link) opt.link_url = po.link;
-    if (po.vis !== "everyone") opt.visibility = po.vis;
-    if (!po.comments) opt.allow_comments = false;
-    const ins = await sb.from("posts").insert(Object.assign({}, row, opt)).select("id").maybeSingle();
-    if (ins.error) { await sb.storage.from("videos").remove([path]); throw ins.error; }
-    const doShare = po.share, newId = ins.data && ins.data.id;
-    uploading = false;
-    closePost();
-    go("home");
-    await renderFeed();
-    if (doShare && newId) sharePost(newId);
-    toast("Posted!");
-    loadMyPosts();
-  } catch (err) {
-    postMsg.textContent = /location|link_url|visibility|allow_comments/i.test(err.message || "") ? "Run mixo_stories_and_post_options.sql in Supabase first." : /sound_vol|video_vol/i.test(err.message || "") ? "Run mixo_sound_volume.sql in Supabase first." : /sound_id/i.test(err.message || "") ? "Run mixo_sounds.sql in Supabase first." : niceError(err.message);
-  } finally {
-    uploading = false;
-    btn.disabled = false;
-  }
+  const job = {
+    file: picked, fx: postFx, caption: e.target.caption.value.trim(),
+    sound: pm.sound ? { id: pm.sound.id } : null, sv: pm.sv, vv: pm.vv,
+    opt: { loc: po.loc, link: po.link, vis: po.vis, comments: po.comments }, share: po.share,
+    kind: "post"
+  };
+  closePost();     // back to Home right away; the upload carries on in the background
+  go("home");
+  startJob(job);
 });
 
 // ---------- camera: opens first when you tap Video post ----------
@@ -668,7 +671,7 @@ function camFail(msg) { $("#camErrTxt").textContent = msg; $("#camErr").classLis
 async function camStart() {
   camStop();
   const stream = await navigator.mediaDevices.getUserMedia({
-    video: { facingMode: cam.facing, width: { ideal: 1280 }, height: { ideal: 960 } },
+    video: { facingMode: cam.facing, width: { ideal: 720 }, height: { ideal: 1280 } },
     audio: true
   });
   cam.stream = stream;
@@ -693,8 +696,16 @@ async function openCamera(opts) {
   cam.sound = (opts && opts.sound) || null;
   cam.sndDur = 0;
   cam.mix = null;
+  cam.fx = "";
+  setFx("orig");
+  $("#camFx").classList.add("hidden");
+  camEl.classList.remove("rv");
   paintCamSound();
   pauseAll();
+  killMedia("#cam");
+  // replying from the comments: the comments step aside while the camera is open, and come back after
+  cam.backToCom = false;
+  if (cam.reply && !comSheet.classList.contains("hidden")) { cam.backToCom = true; comSheet.classList.add("hidden"); }
   camEl.classList.remove("hidden");
   camUi("idle");
   $("#camReview").classList.add("hidden");
@@ -725,8 +736,12 @@ function camClose() {
   rv.removeAttribute("src");
   { const rm = mxGet(rv, false); if (rm) rm.setSound(""); }
   $("#camCount").classList.add("hidden");
+  rv.style.filter = ""; camVid.style.filter = "";
+  $("#camFx").classList.add("hidden");
+  camEl.classList.remove("rv");
   camEl.classList.add("hidden");
-  if ($("#home").classList.contains("on") && MIXO.current) MIXO.current.play().catch(() => {});
+  if (cam.backToCom) { cam.backToCom = false; comSheet.classList.remove("hidden"); loadComments(true, true); }
+  else if ($("#home").classList.contains("on") && MIXO.current) MIXO.current.play().catch(() => {});
 }
 
 function camStartRec() {
@@ -763,16 +778,53 @@ function camFinish() {
   if (Date.now() - cam.t0 < 800) return toast("Too short. Record a little longer.");
   const type = (cam.rec.mimeType || "video/mp4").split(";")[0];
   cam.file = new File(cam.chunks, "mixo-" + Date.now() + "." + (type.indexOf("mp4") > -1 ? "mp4" : "webm"), { type });
+  camReviewFile(cam.file);
+}
+// the review screen: used after recording and after picking a video from your phone
+function camReviewFile(file) {
+  cam.file = file;
+  camStop();
   if (cam.url) URL.revokeObjectURL(cam.url);
-  cam.url = URL.createObjectURL(cam.file);
+  cam.url = URL.createObjectURL(file);
   const rv = $("#camRevVid");
+  rv.style.filter = FX_CSS[cam.fx] || "";
+  rv.style.objectFit = "cover";
+  rv.onloadedmetadata = () => { rv.style.objectFit = rv.videoWidth > rv.videoHeight ? "contain" : "cover"; };
   rv.src = cam.url;
   { // the review plays the chosen sound alongside your clip, the same way it will post
     const rm = mxGet(rv, !!cam.sound);
     if (rm) { rm.setVols(1, cam.sound && !cam.reply ? 0 : 1); rm.setSound(cam.sound && !cam.reply ? cam.sound.url : ""); }
   }
   rv.play().catch(() => {});
+  $("#camErr").classList.add("hidden");
   $("#camReview").classList.remove("hidden");
+  camEl.classList.add("rv");
+}
+function camBackToCamera() {
+  const rv = $("#camRevVid");
+  rv.pause();
+  $("#camReview").classList.add("hidden");
+  $("#camFx").classList.add("hidden");
+  camEl.classList.remove("rv");
+  if (!cam.stream) camStart().catch(() => camFail("Couldn't start the camera. Use your phone's camera instead."));
+}
+// a video picked from the phone goes to the same review screen
+function camPickFile(file) {
+  const limit = cam.reply ? 60 : MAX_MB;
+  if (file.size > limit * 1048576) {
+    if (cam.reply) return camFail("That video is too big. Keep it under 60 MB.");
+    camClose(); openPost(); return handleVideoFile(file);   // shows the usual size message
+  }
+  const url = URL.createObjectURL(file), probe = document.createElement("video");
+  probe.preload = "metadata";
+  probe.onloadedmetadata = () => {
+    const d = probe.duration;
+    URL.revokeObjectURL(url);
+    if (!cam.reply && isFinite(d) && d > MAX_SECONDS + 0.5) { camClose(); openPost(); return handleVideoFile(file); }
+    camReviewFile(file);
+  };
+  probe.onerror = () => { URL.revokeObjectURL(url); camReviewFile(file); };
+  probe.src = url;
 }
 function camCountdown(n) {
   cam.busy = true;
@@ -821,9 +873,12 @@ $$("#camModes button").forEach((b) => (b.onclick = () => {
   $$("#camModes button").forEach((x) => x.classList.toggle("on", x === b));
 }));
 $("#camStory").onclick = () => { const f = cam.file; if (!f) return; if (cam.sound && !cam.reply) { f._sound = { id: cam.sound.id, name: cam.sound.name, url: cam.sound.url }; f._vv = 0; } camClose(); postStory(f); };
-$("#camRetake").onclick = () => { $("#camRevVid").pause(); $("#camReview").classList.add("hidden"); };
+$("#camRetake").onclick = camBackToCamera;
+$("#camRevBack").onclick = camBackToCamera;
 $("#camNext").onclick = () => {
   const f = cam.file;
+  if (!f) return;
+  f._fx = cam.fx || "";
   if (cam.sound && !cam.reply) { f._sound = { id: cam.sound.id, name: cam.sound.name, url: cam.sound.url }; f._vv = 0; }
   if (cam.reply) { const r = cam.reply; camClose(); return sendVideoReply(r, f); }
   camClose();
@@ -946,7 +1001,7 @@ function paintSound(root, list) {
   $("#sndCount").textContent = fmt(list.length);
   $("#sndCreators").textContent = fmt(new Set(list.map((p) => p.uid)).size);
   $("#sndLikes").textContent = fmt(list.reduce((n, p) => n + (p.likes || 0), 0));
-  keep($("#sndGrid"), list.map((p) => `<button type="button" class="snt" data-id="${esc(p.id)}"><video src="${esc(p.img)}#t=0.1" muted playsinline preload="metadata"></video>${String(p.id) === snd.id ? "<em>Original</em>" : ""}<span class="sl">${icon("heart")}${fmt(p.likes || 0)}</span></button>`).join(""));
+  keep($("#sndGrid"), list.map((p) => `<button type="button" class="snt" data-id="${esc(p.id)}"><video src="${esc(String(p.img || "").split("#")[0])}#t=0.1"${fxStyle(p.img)} muted playsinline preload="metadata"></video>${String(p.id) === snd.id ? "<em>Original</em>" : ""}<span class="sl">${icon("heart")}${fmt(p.likes || 0)}</span></button>`).join(""));
 }
 
 $("#sndWave").innerHTML = Array.from({ length: 24 }, (_, i) => `<i style="--h:${6 + Math.round(Math.abs(Math.sin(i * 1.7)) * 14)}px;--d:${i * 50}ms"></i>`).join("");
@@ -1019,6 +1074,7 @@ async function openVidCard(id, ctx) {
   if (vcIo) { vcIo.disconnect(); vcIo = null; }
   $("#vcCard").innerHTML = '<div class="vclist" id="vcList">' + list.map(clipHTML).join("") + "</div>";
   $("#vcSheet").classList.remove("hidden");
+  injectReplyChips(list);
   const sc = $("#vcList");
   sc.scrollTop = at * sc.clientHeight;
   vcIo = new IntersectionObserver((entries) => {
@@ -1440,7 +1496,7 @@ function clipHTML(v) {
   const type = v.type || "video";
   const isVid = type === "video" && v.src;
   const mx = !!(isVid && (v.sndUrl || (v.vv !== undefined && v.vv !== null && v.vv !== 1)));
-  const videoMedia = `<video class="vid"${mx ? ' crossorigin="anonymous"' : ""} src="${esc(v.src)}" loop muted playsinline webkit-playsinline disablepictureinpicture disableremoteplayback controlslist="nofullscreen nodownload noremoteplayback" preload="metadata"></video><div class="pp"><svg class="ic" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></div>`;
+  const videoMedia = `<video class="vid"${mx ? ' crossorigin="anonymous"' : ""} src="${esc(v.src)}"${fxStyle(v.src)} loop muted playsinline webkit-playsinline disablepictureinpicture disableremoteplayback controlslist="nofullscreen nodownload noremoteplayback" preload="metadata"></video><div class="pp"><svg class="ic" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></div>`;
   const media = type === "photo" ? `<img class="pimg" src="${esc(v.src)}" alt="" draggable="false" loading="lazy" decoding="async">`
     : type === "topic" ? `<div class="topic" style="background:${topicBg(v.id)}"><p>${md(v.caption)}</p></div>`
     : v.src ? videoMedia : `<div class="bg"></div><span class="tag">Preview layout</span>`;
@@ -1450,6 +1506,7 @@ function clipHTML(v) {
     ${mine || (MIXO.user && v.uid) ? `<button class="more" data-act="more" aria-label="${mine ? "Delete or more" : "More"}">${icon("more")}</button>` : ""}
     ${isVid ? `<div class="pill"><span class="arr"><i></i><i></i></span><span class="pt">Pull down to lock 2x speed</span></div>` : ""}
     <div class="info">
+      ${v.replyTo ? rchipHTML(v.replyTo) : ""}
       <div class="user">@${esc(v.user)}</div>
       ${v.caption && type !== "topic" ? `<p class="cap">${md(v.caption)}</p>` : ""}
       ${v.loc ? `<div class="ptag">${icon("pin")}<span>${esc(v.loc)}</span></div>` : ""}${v.link && /^https?:\/\//i.test(v.link) ? `<a class="plink" href="${esc(v.link)}" target="_blank" rel="noopener noreferrer">${esc(v.link.replace(/^https?:\/\//i, "").slice(0, 32))}</a>` : ""}
@@ -1519,6 +1576,7 @@ async function renderFeed() {
   feed.innerHTML = videos.map(clipHTML).join("");
   feed.scrollTop = 0;
   watchVideos();
+  injectReplyChips(videos);
   loadStories();
 }
 
@@ -1605,6 +1663,7 @@ function clipClick(e) {
     openSound(sid);
   }
   else if (act === "more") postMore(v);
+  else if (act === "rcomment") openReplyComment(v);
 }
 $("#feed").addEventListener("click", clipClick);
 
@@ -1993,6 +2052,7 @@ async function queryPosts(mod) {
 // comments sheet (replies + pictures)
 const comSheet = $("#comSheet"), comList = $("#comList");
 let comId = null, comReply = null, comImg = null;
+const comOpen = new Set();   // comment threads whose replies are shown
 const COM_BASE = "id,user_id,body,created_at,profiles!user_id(username,avatar_url)";
 function comClearReply() { comReply = null; $("#comReply").classList.add("hidden"); }
 function clearComImg() {
@@ -2037,23 +2097,44 @@ async function loadComments(silent, keepScroll) {
     return `<div class="cmt"><div class="pc-av sm go-prof" data-uid="${esc(c.user_id || "")}">${av}</div><div class="cb"><b class="go-prof" data-uid="${esc(c.user_id || "")}">@${esc(u)}</b><span>${ago(c.created_at)}</span>${c.body ? `<p>${md(c.body)}</p>` : ""}${c.image_url ? `<img class="cmt-img" src="${esc(c.image_url)}" alt="" loading="lazy">` : ""}${c.video_url ? `<video class="cmt-vid" src="${esc(c.video_url)}" controls playsinline preload="metadata"></video>` : ""}<button type="button" class="cmt-rep" data-top="${esc(topId)}" data-user="${esc(u)}" data-reply="${c.parent_id ? 1 : 0}">${icon("cmreply")}Reply</button>${(owner === me && c.user_id !== me) ? `<button type="button" class="cmt-vrep" data-top="${esc(topId)}" data-user="${esc(u)}">${icon("video")}Reply with video</button>` : ""}${(c.user_id === me || owner === me) ? `<button type="button" class="cmt-del" data-cid="${esc(c.id)}" data-own="${c.user_id === me ? 1 : 0}" data-img="${esc(c.image_url || "")}" data-vid="${esc(c.video_url || "")}" aria-label="Delete comment">${icon("trash")}</button>` : ""}</div></div>`;
   };
   const before = comList.scrollTop;
-  put(comList, key, r.data.filter((c) => !c.parent_id).map((c) =>
-    one(c, c.id) + (kids[c.id] ? `<div class="cmt-kids">${kids[c.id].map((k) => one(k, c.id)).join("")}</div>` : "")).join(""));
+  put(comList, key, r.data.filter((c) => !c.parent_id).map((c) => {
+    const ks = kids[c.id];
+    if (!ks) return one(c, c.id);
+    const open = comOpen.has(String(c.id)), n = ks.length, lab = `View ${n} ${n > 1 ? "replies" : "reply"}`;
+    return one(c, c.id) + `<button type="button" class="cmt-vr${open ? " open" : ""}" data-k="${esc(c.id)}" data-lab="${lab}"><i></i><span>${open ? "Hide replies" : lab}</span>${icon("down")}</button><div class="cmt-kids${open ? " open" : ""}" data-k="${esc(c.id)}">${ks.map((k) => one(k, c.id)).join("")}</div>`;
+  }).join(""));
   comList.scrollTop = keepScroll ? was : had ? before : comList.scrollHeight;
 }
 function openComments(id) {
   if (!MIXO.user || !sb) return toast("Log in to comment");
   { const p0 = postCache.get(String(id)); if (p0 && p0.allowComments === false) return toast("Comments are turned off for this post"); }
   comId = id;
+  comOpen.clear();
   comClearReply(); clearComImg();
   $("#comIn").value = "";
   $(".cpanel").classList.remove("full");
   comSheet.classList.remove("hidden");
   loadComments();
 }
-comSheet.onclick = (e) => { if (e.target.id === "comSheet") comSheet.classList.add("hidden"); };
+comSheet.onclick = (e) => {
+  if (e.target.id !== "comSheet") return;
+  // while you are typing a reply, a tap outside only puts the keyboard away
+  const ci = $("#comIn");
+  if (document.activeElement === ci) { ci.blur(); return; }
+  comSheet.classList.add("hidden");
+};
 
 comList.addEventListener("click", (e) => {
+  const vr = e.target.closest(".cmt-vr");
+  if (vr) {
+    const k = vr.dataset.k, box = comList.querySelector(`.cmt-kids[data-k="${k}"]`);
+    if (!box) return;
+    const on = !box.classList.contains("open");
+    box.classList.toggle("open", on); vr.classList.toggle("open", on);
+    vr.querySelector("span").textContent = on ? "Hide replies" : vr.dataset.lab;
+    on ? comOpen.add(String(k)) : comOpen.delete(String(k));
+    return;
+  }
   const gp = e.target.closest(".go-prof");
   if (gp && gp.dataset.uid) return openUserById(gp.dataset.uid);
   const d = e.target.closest(".cmt-del");
@@ -2092,7 +2173,7 @@ $("#comForm").addEventListener("submit", async (e) => {
       if (up.error) throw up.error;
       row.image_url = sb.storage.from("avatars").getPublicUrl(path).data.publicUrl;
     }
-    if (comReply) row.parent_id = comReply.id;
+    if (comReply) { row.parent_id = comReply.id; comOpen.add(String(comReply.id)); }
     const r = await sb.from("post_comments").insert(row);
     if (r.error) throw r.error;
     $("#comIn").value = ""; comClearReply(); clearComImg();
@@ -2145,7 +2226,7 @@ function confirmBox(title, text, okLabel) {
 const delErr = (err) => /foreign key|violates/i.test((err && err.message) || "") ? "Run mixo_delete.sql in Supabase first." : socialErr(err);
 function storagePath(url, bucket) {
   const part = String(url || "").split("/object/public/" + bucket + "/")[1];
-  return part ? decodeURIComponent(part.split("?")[0]) : "";
+  return part ? decodeURIComponent(part.split("?")[0].split("#")[0]) : "";
 }
 
 async function deletePost(id) {
@@ -2160,7 +2241,11 @@ async function deletePost(id) {
   if (p.type !== "topic") {
     const bucket = p.type === "video" ? "videos" : "avatars";
     const path = storagePath(p.img, bucket);
-    if (path) sb.storage.from(bucket).remove([path]);
+    if (path) {
+      let used = false;
+      if (p.type === "video") { try { const u = await sb.from("post_comments").select("id", { count: "exact", head: true }).eq("video_url", String(p.img).split("#")[0]); used = !u.error && (u.count || 0) > 0; } catch (e) {} }
+      if (!used) sb.storage.from(bucket).remove([path]);
+    }
   }
   MEM.clear();
   postCache.delete(k);
@@ -2186,7 +2271,11 @@ async function deleteComment(btn) {
   }
   if (btn.dataset.own === "1" && btn.dataset.vid) {
     const vp = storagePath(btn.dataset.vid, "videos");
-    if (vp) sb.storage.from("videos").remove([vp]);
+    if (vp) {
+      let used = false;
+      try { const u = await sb.from("posts").select("id", { count: "exact", head: true }).like("media_url", String(btn.dataset.vid).split("#")[0] + "%"); used = !u.error && (u.count || 0) > 0; } catch (e) {}
+      if (!used) sb.storage.from("videos").remove([vp]);
+    }
   }
   const p = postCache.get(String(comId));
   const c = await sb.from("post_comments").select("id", { count: "exact", head: true }).eq("post_id", comId);
@@ -2224,7 +2313,7 @@ $("#exGrid").addEventListener("click", cardTap);
 // ---------- profile: Videos / Topics / Photos / Saved ----------
 let pTab = 0, sTab = 0;
 const P_TYPES = ["video", "topic", "photo"];
-const videoTile = (p) => `<div class="pt" data-id="${esc(p.id)}" data-type="video"><video src="${esc(p.img)}#t=0.1" muted playsinline preload="metadata"></video><span class="pt-v">${icon("play")}<span class="vwn">${fmt(p.views || 0)}</span></span>${MIXO.user && p.uid === MIXO.user.id ? `<button class="pt-more" data-pt="more" aria-label="Delete or more">${icon("more")}</button>` : ""}</div>`;
+const videoTile = (p) => `<div class="pt" data-id="${esc(p.id)}" data-type="video"><video src="${esc(String(p.img || "").split("#")[0])}#t=0.1"${fxStyle(p.img)} muted playsinline preload="metadata"></video><span class="pt-v">${icon("play")}<span class="vwn">${fmt(p.views || 0)}</span></span>${MIXO.user && p.uid === MIXO.user.id ? `<button class="pt-more" data-pt="more" aria-label="Delete or more">${icon("more")}</button>` : ""}</div>`;
 async function loadMyPosts() {
   const g = $("#pGrid");
   if (!g) return;
@@ -3714,31 +3803,14 @@ $("#vrFile").onchange = (e) => {
   const f = e.target.files[0];
   e.target.value = "";
   if (!f || !cam.reply) return;
-  const r = cam.reply;
-  camClose();
-  sendVideoReply(r, f);
+  camPickFile(f);
 };
-async function sendVideoReply(r, file) {
+function sendVideoReply(r, file) {
   if (!file || !r) return;
-  if (file.size > 60 * 1024 * 1024) return toast("That video is too big. Keep it under 60 MB.");
-  toast("Posting video reply...");
-  const ext = (file.name && file.name.split(".").pop().toLowerCase().replace(/[^a-z0-9]/g, "")) || (file.type.indexOf("mp4") > -1 ? "mp4" : "webm");
-  const path = meId() + "/reply-" + Date.now() + "." + ext;
-  const up = await sb.storage.from("videos").upload(path, file, { cacheControl: "31536000", contentType: file.type || "video/mp4" });
-  if (up.error) return toast("Couldn't upload that video.");
-  const url = sb.storage.from("videos").getPublicUrl(path).data.publicUrl;
-  const ins = await sb.from("post_comments").insert({ post_id: comId, body: "", parent_id: r.parent, video_url: url });
-  if (ins.error) {
-    sb.storage.from("videos").remove([path]);
-    return toast(/video_url|schema cache/i.test(ins.error.message || "") ? "Run mixo_update.sql in Supabase first." : /only the poster/i.test(ins.error.message || "") ? "Only the person who posted can reply with video." : socialErr(ins.error));
-  }
-  const p = postCache.get(String(comId));
-  const c = await sb.from("post_comments").select("id", { count: "exact", head: true }).eq("post_id", comId);
-  if (p && !c.error && typeof c.count === "number") { p.comments = c.count; paintPost(comId); }
-  toast("Video reply posted");
-  loadComments(true);
+  if (file.size > 60 * 1024 * 1024) return;
+  comOpen.add(String(r.parent));
+  startJob({ file, fx: file._fx || "", kind: "reply", reply: r, pid: comId });
 }
-
 
 // ============ OTHER PEOPLE'S PROFILES: banner + posts ============
 let cUid = "", cTab = 0;
@@ -5828,7 +5900,7 @@ function trFresh(el) {
   const typing = (q) => { tabs.classList.add("hidden"); body.innerHTML = suggestFor(q).map((s) => `<div class="sr-row" data-q="${esc(s)}">${ic("i-search")}<span>${hl(s, q)}</span></div>`).join(""); };
   const tile = (p, rank) => {
     const t = p.type;
-    const inner = t === "video" ? `<video src="${esc(p.img)}#t=0.1" muted playsinline preload="metadata"></video>` : t === "photo" ? `<img src="${esc(p.img)}" alt="" loading="lazy">` : `<p>${esc((p.text || "").slice(0, 90))}</p>`;
+    const inner = t === "video" ? `<video src="${esc(String(p.img || "").split("#")[0])}#t=0.1"${fxStyle(p.img)} muted playsinline preload="metadata"></video>` : t === "photo" ? `<img src="${esc(p.img)}" alt="" loading="lazy">` : `<p>${esc((p.text || "").slice(0, 90))}</p>`;
     const extra = rank ? `<span class="sr-rk">${rank}</span><span class="sr-vw">${icon("play")}${fmt(p.views || 0)}</span>` : "";
     return `<div class="sr-t ${t}" data-id="${esc(p.id)}">${inner}${extra}</div>`;
   };
@@ -7014,3 +7086,293 @@ try {
     scan();
   })();
 } catch (e) {}
+
+// ============ v57: filters, review tools, background posting, video-reply comments, no pinch zoom ============
+
+// ----- no zooming in or out with two fingers -----
+["gesturestart", "gesturechange", "gestureend"].forEach((ev) => document.addEventListener(ev, (e) => e.preventDefault(), { passive: false }));
+document.addEventListener("touchmove", (e) => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
+
+// ----- comments / camera open: Home stays silent, and comes back when they close -----
+function resumeAfterHush() {
+  if (hushOn()) return;
+  if (!$("#vcSheet").classList.contains("hidden")) {
+    const l = $("#vcList");
+    if (l) { const i = Math.round(l.scrollTop / (l.clientHeight || 1)), v = $$("video.vid", l)[i]; if (v) { v.muted = !MIXO.sound; v.play().catch(() => {}); } }
+    return;
+  }
+  if ($("#home").classList.contains("on") && MIXO.current) MIXO.current.play().catch(() => {});
+}
+new MutationObserver(() => {
+  if (hushOn()) { quietFeed(); $$("#vcCard video").forEach((v) => { try { v.pause(); } catch (e) {} }); }
+  else resumeAfterHush();
+}).observe($("#comSheet"), { attributes: true, attributeFilter: ["class"] });
+
+// ----- filters: the strip on the camera + on the review screen -----
+function buildFxRow() {
+  $("#fxRow").innerHTML = FX.map((f) => `<button type="button" data-f="${f[0]}"${f[0] === "orig" ? ' class="on"' : ""}><i style="${f[2] ? "filter:" + f[2] : ""}"></i><span>${f[1]}</span></button>`).join("");
+}
+function setFx(id) {
+  cam.fx = id === "orig" ? "" : id;
+  const css = FX_CSS[cam.fx] || "";
+  camVid.style.filter = css;
+  $("#camRevVid").style.filter = css;
+  $$("#fxRow button").forEach((b) => b.classList.toggle("on", b.dataset.f === (cam.fx || "orig")));
+}
+buildFxRow();
+$("#fxRow").addEventListener("click", (e) => { const b = e.target.closest("button[data-f]"); if (b) setFx(b.dataset.f); });
+$("#camFilter").onclick = () => $("#camFx").classList.toggle("hidden");
+
+// ----- review tools: Edit, Text, Effects (not working yet), Filter -----
+let rvNoteT;
+function rvNote(msg) {
+  let n = $("#rvNote");
+  if (!n) { n = document.createElement("div"); n.id = "rvNote"; n.className = "rv-note"; $("#camReview").appendChild(n); }
+  n.textContent = msg; n.classList.add("show");
+  clearTimeout(rvNoteT); rvNoteT = setTimeout(() => n.classList.remove("show"), 1600);
+}
+$("#rvTools").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-t]");
+  if (!b) return;
+  const t = b.dataset.t;
+  if (t === "filter") return $("#camFx").classList.toggle("hidden");
+  $("#camFx").classList.add("hidden");
+  rvNote({ edit: "Edit is coming soon", text: "Text is coming soon", fx: "Effects are coming soon" }[t] || "Coming soon");
+});
+
+// ----- background posting: you go back to Home, the profile shows the % -----
+const BG = { jobs: [] };
+const PEND_R = 2 * Math.PI * 20;
+async function uploadVideo(path, file, onPct) {
+  let ok = false;
+  try {
+    const sess = sb && (await sb.auth.getSession()).data.session;
+    if (sess && sess.access_token) {
+      await new Promise((res, rej) => {
+        const x = new XMLHttpRequest();
+        x.open("POST", SUPABASE_URL + "/storage/v1/object/videos/" + path.split("/").map(encodeURIComponent).join("/"));
+        x.setRequestHeader("Authorization", "Bearer " + sess.access_token);
+        x.setRequestHeader("apikey", SUPABASE_KEY);
+        x.setRequestHeader("Content-Type", file.type || "video/mp4");
+        x.upload.onprogress = (e) => { if (e.lengthComputable) onPct(e.loaded / e.total); };
+        x.onload = () => (x.status >= 200 && x.status < 300 ? res() : rej(new Error("status " + x.status)));
+        x.onerror = () => rej(new Error("network"));
+        x.send(file);
+      });
+      ok = true;
+    }
+  } catch (e) { ok = false; }
+  if (ok) return path;
+  const alt = path.replace(/(\.[a-z0-9]+)$/i, "-b$1");
+  onPct(0.05);
+  const up = await sb.storage.from("videos").upload(alt, file, { cacheControl: "31536000", contentType: file.type || "video/mp4" });
+  if (up.error) throw up.error;
+  onPct(1);
+  return alt;
+}
+function startJob(job) {
+  job.id = "j" + Date.now() + Math.random().toString(36).slice(2, 6);
+  job.thumb = URL.createObjectURL(job.file);
+  job.pct = 0; job.state = "up";
+  BG.jobs.unshift(job);
+  paintPending();
+  runJob(job);
+}
+async function runJob(job) {
+  job.state = "up"; job.pct = 0; job.err = null;
+  paintPending();
+  let path = "";
+  try {
+    const f = job.file;
+    const ext = ((f.name && f.name.split(".").pop()) || (f.type.indexOf("mp4") > -1 ? "mp4" : "webm")).toLowerCase().replace(/[^a-z0-9]/g, "") || "mp4";
+    path = await uploadVideo(MIXO.user.id + "/" + (job.kind === "reply" ? "reply-" : "") + Date.now() + "." + ext, f, (p) => {
+      job.pct = Math.max(job.pct, Math.min(0.97, p * 0.97)); paintPendingOne(job);
+    });
+    job.pct = 0.98; paintPendingOne(job);
+    const base = sb.storage.from("videos").getPublicUrl(path).data.publicUrl;
+    const url = base + (job.fx ? "#fx=" + job.fx : "");
+    let newId = null;
+    if (job.kind === "reply") {
+      const ins = await sb.from("post_comments").insert({ post_id: job.pid, body: "", parent_id: job.reply.parent, video_url: base });
+      if (ins.error) throw ins.error;
+      const pr = await sb.from("posts").insert({ user_id: MIXO.user.id, type: "video", caption: "", media_url: url }).select("id").maybeSingle();
+      if (pr.error) throw pr.error;
+      newId = pr.data && pr.data.id;
+      const p = postCache.get(String(job.pid));
+      const c = await sb.from("post_comments").select("id", { count: "exact", head: true }).eq("post_id", job.pid);
+      if (p && !c.error && typeof c.count === "number") { p.comments = c.count; paintPost(job.pid); }
+      if (comId === job.pid && !$("#comSheet").classList.contains("hidden")) loadComments(true, true);
+    } else {
+      const row = { user_id: MIXO.user.id, type: "video", caption: job.caption, media_url: url };
+      if (job.sound) { row.sound_id = job.sound.id; row.sound_vol = job.sv; }
+      if (job.sound || job.vv !== 1) row.video_vol = job.vv;
+      const opt = {};
+      if (job.opt.loc) opt.location = job.opt.loc;
+      if (job.opt.link) opt.link_url = job.opt.link;
+      if (job.opt.vis !== "everyone") opt.visibility = job.opt.vis;
+      if (!job.opt.comments) opt.allow_comments = false;
+      const ins = await sb.from("posts").insert(Object.assign({}, row, opt)).select("id").maybeSingle();
+      if (ins.error) throw ins.error;
+      newId = ins.data && ins.data.id;
+    }
+    job.pct = 1; job.state = "done";
+    MEM.clear();
+    await loadMyPosts();
+    BG.jobs = BG.jobs.filter((j) => j !== job);
+    paintPending();
+    URL.revokeObjectURL(job.thumb);
+    if (!$("#home").classList.contains("on")) renderFeed();   // Home refreshes quietly when you are not watching it
+    if (job.share && newId) sharePost(newId);
+  } catch (err) {
+    if (path && job.kind !== "post-keep") { /* the file stays so a retry can reuse the same upload path */ }
+    job.state = "fail"; job.err = err;
+    paintPending();
+  }
+}
+function pendHTML(j) {
+  const pct = Math.round(j.pct * 100);
+  const mid = j.state === "fail"
+    ? '<b class="pf">Failed</b><span>Tap to retry</span>'
+    : `<svg viewBox="0 0 48 48"><circle class="t" cx="24" cy="24" r="20"/><circle class="p" cx="24" cy="24" r="20" style="stroke-dasharray:${PEND_R};stroke-dashoffset:${PEND_R * (1 - j.pct)}"/></svg><b>${pct}%</b>`;
+  return `<div class="pt pend${j.state === "fail" ? " fail" : ""}" data-job="${j.id}"><video src="${esc(j.thumb)}#t=0.1"${j.fx ? fxStyle("#fx=" + j.fx) : ""} muted playsinline preload="metadata"></video><div class="pend-c">${mid}</div></div>`;
+}
+function paintPending() {
+  const g = $("#pGrid");
+  if (!g) return;
+  g.querySelectorAll(".pt.pend").forEach((n) => n.remove());
+  const jobs = BG.jobs.filter((j) => j.state !== "done");
+  if (typeof pTab !== "undefined" && pTab !== 0) return;
+  if (!jobs.length) return;
+  let grid = g.querySelector(".pgrid");
+  if (!grid) { g.innerHTML = '<div class="pgrid"></div>'; g._html = ""; grid = g.querySelector(".pgrid"); }
+  jobs.slice().reverse().forEach((j) => grid.insertAdjacentHTML("afterbegin", pendHTML(j)));
+}
+function paintPendingOne(job) {
+  const n = $(`#pGrid .pt.pend[data-job="${job.id}"]`);
+  if (!n || (job.state === "fail") !== n.classList.contains("fail")) return paintPending();
+  const b = $("b", n), c = $("circle.p", n);
+  if (b) b.textContent = Math.round(job.pct * 100) + "%";
+  if (c) c.style.strokeDashoffset = PEND_R * (1 - job.pct);
+}
+{
+  const _lmp = loadMyPosts;
+  loadMyPosts = async function () { try { await _lmp.apply(this, arguments); } finally { paintPending(); } };
+}
+$("#pGrid").addEventListener("click", (e) => {
+  const t = e.target.closest(".pt.pend");
+  if (!t) return;
+  e.stopPropagation();
+  const j = BG.jobs.find((x) => x.id === t.dataset.job);
+  if (!j || j.state !== "fail") return;
+  optOpen("Upload failed", '<button type="button" class="opt" data-o="retry">Try again</button><button type="button" class="opt danger" data-o="drop">Remove</button>', (o) => {
+    optClose();
+    if (o === "retry") runJob(j);
+    else { BG.jobs = BG.jobs.filter((x) => x !== j); URL.revokeObjectURL(j.thumb); paintPending(); }
+  });
+}, true);
+
+// ----- preview: watch it the way viewers will -----
+function openPostPreview() {
+  if (!picked) return;
+  const pr = MIXO.profile || {};
+  const v = {
+    id: "preview", uid: "preview", type: "video",
+    src: postVid.src + (postFx ? "#fx=" + postFx : ""),
+    caption: $("#postCap").value.trim(), loc: po.loc, link: po.link,
+    user: pr.username || "you", name: pr.display_name || pr.username || "You", avatar: pr.avatar_url || "",
+    likes: 0, comments: 0, views: 0, sound: "Original sound",
+    snd: pm.sound ? { name: pm.sound.name } : null, sndUrl: pm.sound ? pm.sound.url : "", sv: pm.sv, vv: pm.vv
+  };
+  try { postVid.pause(); } catch (e) {}
+  const box = $("#vpPrev");
+  box.innerHTML = `<button type="button" class="vp-x" id="vpBack" aria-label="Back">${icon("back")}</button><span class="vp-tag">Preview</span>` + clipHTML(v);
+  box.classList.remove("hidden");
+  const vid = $("video.vid", box);
+  vid.muted = false; vid.playsInline = true;
+  mxPrep(vid);
+  vid.play().catch(() => { vid.muted = true; vid.play().catch(() => {}); });
+}
+function closePostPreview() {
+  const box = $("#vpPrev"), vid = $("video.vid", box);
+  if (vid) { try { vid.pause(); } catch (e) {} const m = mxGet(vid, false); if (m) m.setSound(""); }
+  box.classList.add("hidden");
+  box.innerHTML = "";
+  if (!postSheet.classList.contains("hidden")) postVid.play().catch(() => {});
+}
+$("#vpPrev").addEventListener("click", (e) => {
+  if (e.target.closest("#vpBack")) return closePostPreview();
+  const b = e.target.closest("[data-act]");
+  if (b) {   // like works so you can see it; the rest is only a preview
+    if (b.dataset.act === "like") { const on = b.classList.toggle("on"), n = $(".n", b); if (n) n.textContent = on ? "1" : "0"; }
+    return;
+  }
+  const vid = $("video.vid", $("#vpPrev"));
+  if (!vid) return;
+  const clip = vid.closest(".clip");
+  if (vid.paused) { vid.play().catch(() => {}); clip.classList.remove("paused"); } else { vid.pause(); clip.classList.add("paused"); }
+});
+
+// ----- video replies: the comment shows on the video, tap it to see the comment -----
+function rchipHTML(rc) {
+  return `<button type="button" class="rchip" data-act="rcomment">${icon("comment")}<span>Reply to <b>@${esc(rc.user)}</b>&rsquo;s comment</span></button>`;
+}
+async function attachReplyInfo(list) {
+  if (!sb) return;
+  const vids = (list || []).filter((p) => p && p.type === "video" && p.img && p.replyTo === undefined);
+  if (!vids.length) return;
+  const base = (p) => String(p.img).split("#")[0];
+  const urls = [...new Set(vids.map(base))];
+  const r = await sb.from("post_comments").select("video_url,parent_id").in("video_url", urls);
+  if (r.error || !r.data) return;                      // leave it unknown, try again next time
+  const by = new Map(r.data.filter((x) => x.parent_id).map((x) => [x.video_url, x.parent_id]));
+  const ids = [...new Set(by.values())];
+  let pm2 = new Map();
+  if (ids.length) {
+    const pr = await sb.from("post_comments").select("id,post_id,user_id,body,image_url,profiles!user_id(username,display_name,avatar_url)").in("id", ids);
+    if (!pr.error && pr.data) pm2 = new Map(pr.data.map((x) => [String(x.id), x]));
+  }
+  vids.forEach((p) => {
+    const pid = by.get(base(p)), c = pid && pm2.get(String(pid));
+    if (!c) { p.replyTo = null; return; }
+    const pf = (Array.isArray(c.profiles) ? c.profiles[0] : c.profiles) || {};
+    p.replyTo = { cid: c.id, postId: c.post_id, uid: c.user_id, text: c.body || "", img: c.image_url || "", user: pf.username || "user", name: pf.display_name || pf.username || "User", avatar: pf.avatar_url || "" };
+  });
+}
+function injectReplyChips(list) {
+  attachReplyInfo(list).then(() => {
+    (list || []).forEach((p) => {
+      if (!p || !p.replyTo) return;
+      $$(`.clip[data-id="${p.id}"] .info`).forEach((info) => { if (!info.querySelector(".rchip")) info.insertAdjacentHTML("afterbegin", rchipHTML(p.replyTo)); });
+    });
+  }).catch(() => {});
+}
+let rcCtx = null;
+function rcResume() {
+  if (!rcCtx) return;
+  rcCtx.clips.forEach((c) => c.classList.remove("paused"));
+  rcCtx.vids.forEach((v) => v.play().catch(() => {}));
+  rcCtx = null;
+}
+function openReplyComment(v) {
+  const rc = v && v.replyTo;
+  if (!rc) return;
+  const clips = $$(`.clip[data-id="${v.id}"]`), vids = clips.map((c) => $("video.vid", c)).filter(Boolean);
+  vids.forEach((x) => x.pause());
+  clips.forEach((c) => c.classList.add("paused"));
+  rcCtx = { v, clips, vids };
+  const av = rc.avatar ? `<img src="${esc(rc.avatar)}" alt="">` : esc((rc.user || "u")[0].toUpperCase());
+  $("#rcBody").innerHTML = `<div class="rc-row"><div class="rc-av">${av}</div><div class="rc-tx"><b>${esc(rc.name)}</b><span>@${esc(rc.user)}</span>${rc.text ? `<p>${md(rc.text)}</p>` : ""}${rc.img ? `<img class="rc-img" src="${esc(rc.img)}" alt="">` : ""}</div></div>`;
+  $("#rcSheet").classList.remove("hidden");
+}
+function closeReplyComment(resume) {
+  $("#rcSheet").classList.add("hidden");
+  if (resume) rcResume(); else rcCtx = null;
+}
+$("#rcCancel").onclick = () => closeReplyComment(true);
+$("#rcSheet").addEventListener("click", (e) => { if (e.target.id === "rcSheet") closeReplyComment(true); });
+$("#rcGo").onclick = () => {
+  const rc = rcCtx && rcCtx.v.replyTo;
+  closeReplyComment(false);
+  if (!rc || !rc.postId) return;
+  Promise.resolve(openVidCard(rc.postId)).then(() => openComments(rc.postId));
+};
