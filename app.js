@@ -15,6 +15,19 @@ const fmt = (n) => (n >= 1000 ? (n / 1000).toFixed(1).replace(".0", "") + "K" : 
 
 let toastTimer;
 var TOASTS = false;   // the pop-up pill messages are OFF everywhere. Set to true to bring them back.
+// ---------- load once: remember what was already loaded ----------
+// First visit shows the spinner. After that the saved copy shows instantly,
+// and fresh data is checked quietly (the screen only changes if something is new).
+const MEM = new Map(), STATS = new Map(), PROFS = new Map();
+const memKey = (k) => (MIXO.user ? MIXO.user.id : "guest") + "|" + k;
+function keep(box, html, after) {
+  if (box._html === html && box._first && box.firstElementChild === box._first) return; // already on screen
+  box.innerHTML = html; box._html = html; box._first = box.firstElementChild;
+  if (after) after();
+}
+function put(box, key, html, after) { MEM.set(memKey(key), { html, after }); keep(box, html, after); }
+function recall(box, key) { const c = MEM.get(memKey(key)); if (!c) return false; keep(box, c.html, c.after); return true; }
+
 function toast(msg) {
   if (!TOASTS) return;
   const t = $("#toast");
@@ -325,6 +338,7 @@ function mediaAllowed(el) {
   if (el && el.srcObject) return true;   // camera, call and live streams
   if (document.hidden || liveOpen()) return false;
   if (el && el.closest && el.closest("#feed") && !document.getElementById("home").classList.contains("on")) return false;
+  if (el && el.closest && el.closest("#feed")) { const sr = document.getElementById("mxSearch"); if (sr && !sr.classList.contains("hidden")) return false; }   // search is open: Home stays silent
   return true;
 }
 const mediaPlay = HTMLMediaElement.prototype.play;
@@ -452,12 +466,12 @@ function warmNext(vid) {
   if (hardSaver()) return;
   let n = vid.closest(".clip");
   n = n && n.nextElementSibling;
-  for (let i = 0, k = lowData() ? 1 : 2; i < k && n; i++, n = n.nextElementSibling) warmClip(n);
+  for (let i = 0, k = lowData() ? 2 : 3; i < k && n; i++, n = n.nextElementSibling) warmClip(n);
 }
 // when the feed opens: the first few clips and photos load right away, the rest wait until you get close
 function warmStart() {
   if (hardSaver()) return;
-  $$("#feed .clip").slice(0, lowData() ? 2 : 3).forEach(warmClip);
+  $$("#feed .clip").slice(0, lowData() ? 3 : 4).forEach(warmClip);
 }
 function mxPrep(vid) {
   const clip = vid.closest(".clip");
@@ -650,152 +664,6 @@ const setRing = (p) => { $("#camProg").style.strokeDashoffset = REC_C * (1 - Mat
 const camUi = (s) => { camEl.dataset.state = s; };
 function camFail(msg) { $("#camErrTxt").textContent = msg; $("#camErr").classList.remove("hidden"); }
 
-// ---------- lenses (free: MediaPipe face tracking + canvas art, no keys) ----------
-const MP = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3";
-const MP_MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
-const TH = "https://cdn.jsdelivr.net/npm/three@0.160.0";
-const LENSES = [["", "None"], ["crown", "Crown"], ["shades", "Shades"], ["party", "Party"], ["phones", "Deer"], ["mask", "Mask"]];
-// 3D lens placement. f: model file. at: face point (top = forehead, eyes, ears).
-// w: model width in face-widths. a: which point of the model box sits on that face point [x,y,z] (0..1).
-// o: shift in face-widths [right, up, forward]. tilt: lean back (radians). Tweak these to adjust a lens.
-const LENS_CFG = {
-  crown:  { f: "lens_crown.glb",      at: "top",  w: 0.95, a: [0.5, 0, 0.5],    o: [0, 0.06, -0.4], tilt: -0.2 },
-  shades: { f: "lens_shades.glb",     at: "eyes", w: 1.05, a: [0.5, 0.5, 1],    o: [0, -0.02, 0.1], tilt: 0 },
-  party:  { f: "lens_party.glb",      at: "top",  w: 0.6,  a: [0.5, 0, 0.5],    o: [0, 0.1, -0.3],  tilt: -0.15 },
-  phones: { f: "lens_headphones.glb", at: "ears", w: 1.25, a: [0.5, 0.18, 0.5], o: [0, 0, -0.05],   tilt: 0 },
-  mask:   { f: "lens_mask.glb",       at: "eyes", w: 1.15, a: [0.5, 0.5, 0.6],  o: [0, 0, 0],       tilt: 0 },
-};
-const lens = { fl: null, file: "", busy: false, raf: 0, last: -1, res: null, T: null, gl: null, sc: null, cam3: null, loader: null, obj: {}, flipY: false, q: null, p: null, has: false };
-// self-sufficient: builds its own bar, canvas and CSS, so a new app.js alone is enough
-if (!$("#camLens")) { const d = document.createElement("div"); d.id = "camLens"; d.className = "cam-lens"; const bt = camEl.querySelector(".cam-bottom"); if (bt) bt.insertBefore(d, bt.firstChild); else camEl.appendChild(d); }
-if (!$("#camAr")) { const cv = document.createElement("canvas"); cv.id = "camAr"; cv.className = "cam-ar hidden"; camVid.after(cv); }
-if (!$("#lensCss")) {
-  const st = document.createElement("style"); st.id = "lensCss";
-  st.textContent = ".cam>video.hide{opacity:0}.cam-ar{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;background:#020618}.cam-ar.mirror{transform:scaleX(-1)}.cam-ar.hidden{display:none}.cam-lens{display:flex;gap:5px;max-width:100%;overflow-x:auto;padding:2px 4px;position:relative;z-index:5}.cam-lens button{flex:none;padding:8px 9px;border-radius:999px;font-weight:800;font-size:13px;color:#fff;background:rgba(10,30,110,.55);border:1.5px solid rgba(255,255,255,.25)}.cam-lens button.on{background:linear-gradient(90deg,#2f63ff,#19c8ff);border-color:transparent}.cam[data-state=rec] .cam-lens{opacity:0;pointer-events:none}#lensNote{position:fixed;left:50%;bottom:250px;transform:translateX(-50%);z-index:60;max-width:90%;padding:9px 16px;border-radius:16px;background:rgba(10,30,110,.95);color:#fff;font:700 13px system-ui,sans-serif;text-align:center;display:none}#lensNote.show{display:block}";
-  document.head.appendChild(st);
-}
-const lensBar = $("#camLens"), arCv = $("#camAr"), arCtx = arCv.getContext("2d");
-lensBar.innerHTML = LENSES.map((l, i) => `<button type="button" data-f="${l[0]}"${i ? "" : ' class="on"'}>${l[1]}</button>`).join("");
-async function lensInit() {
-  if (lens.fl) return lens.fl;
-  const m = await import(MP + "/vision_bundle.mjs");
-  const { FaceLandmarker, FilesetResolver } = m.FaceLandmarker ? m : m.default;
-  const fs = await FilesetResolver.forVisionTasks(MP + "/wasm");
-  const mk = (d) => FaceLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: MP_MODEL, delegate: d }, runningMode: "VIDEO", numFaces: 1, outputFacialTransformationMatrixes: true });
-  try { lens.fl = await mk("GPU"); } catch (e) { lens.fl = await mk("CPU"); }
-  return lens.fl;
-}
-async function lens3dInit() {
-  if (lens.T) return;
-  const [T, L, R] = await Promise.all([import(TH + "/+esm"), import(TH + "/examples/jsm/loaders/GLTFLoader.js/+esm"), import(TH + "/examples/jsm/environments/RoomEnvironment.js/+esm")]);
-  const gl = new T.WebGLRenderer({ alpha: true, antialias: true, premultipliedAlpha: true });
-  gl.setPixelRatio(1); gl.setClearColor(0x000000, 0); gl.toneMapping = T.ACESFilmicToneMapping;
-  const sc = new T.Scene();
-  sc.environment = new T.PMREMGenerator(gl).fromScene(new R.RoomEnvironment(), 0.04).texture;
-  const sun = new T.DirectionalLight(0xffffff, 1.4); sun.position.set(0.3, 1, 2);
-  sc.add(sun, new T.AmbientLight(0xffffff, 0.6));
-  lens.gl = gl; lens.sc = sc; lens.loader = new L.GLTFLoader(); lens.q = new T.Quaternion(); lens.p = new T.Vector3();
-  lens.cam3 = new T.OrthographicCamera(0, 1, 1, 0, -5000, 5000);
-  lens.T = T;
-}
-// finds a model next to index.html, else on the GitHub copy of the repo; refuses anything that is not a real .glb
-async function lensGlb(file) {
-  for (const base of ["", "https://cdn.jsdelivr.net/gh/merezeforex-svg/mixo@main/"]) {
-    try {
-      const r = await fetch(base + file);
-      if (!r.ok) continue;
-      const buf = await r.arrayBuffer();
-      if (new TextDecoder().decode(buf.slice(0, 4)) === "glTF") return buf;
-    } catch (e) {}
-  }
-  throw new Error(file + " not found. Put it in the same folder as index.html");
-}
-async function lens3dModel(name) {
-  if (lens.obj[name]) return lens.obj[name];
-  const T = lens.T, c = LENS_CFG[name];
-  const g = (await lens.loader.parseAsync(await lensGlb(c.f), "")).scene;
-  const box = new T.Box3().setFromObject(g), size = box.getSize(new T.Vector3());
-  g.position.set(-(box.min.x + c.a[0] * size.x), -(box.min.y + c.a[1] * size.y), -(box.min.z + c.a[2] * size.z));
-  const wrap = new T.Group(); wrap.add(g); wrap.rotation.x = c.tilt;
-  const pivot = new T.Group(); pivot.add(wrap); pivot.visible = false; lens.sc.add(pivot);
-  return (lens.obj[name] = { pivot, wrap, sx: size.x || 1, c });
-}
-function lensPts(lm, W, H) {
-  const P = (i) => ({ x: lm[i].x * W, y: H - lm[i].y * H });
-  const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-  const l = P(234), r = P(454), a = P(33), b = P(263);
-  return { u: Math.hypot(r.x - l.x, r.y - l.y), top: P(10), eyes: mid(a, b), ears: mid(l, r), roll: Math.atan2(b.y - a.y, b.x - a.x) };
-}
-// head turn/tilt from MediaPipe's face matrix; falls back to roll from the eyes
-function lensRot(res, roll) {
-  const T = lens.T, m = res && res.facialTransformationMatrixes && res.facialTransformationMatrixes[0];
-  if (!m) return new T.Quaternion().setFromEuler(new T.Euler(0, 0, roll));
-  const q = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().extractRotation(new T.Matrix4().fromArray(m.data)));
-  const rz = new T.Euler().setFromQuaternion(q, "YXZ").z;
-  if (Math.abs(roll) > 0.12) lens.flipY = rz * roll < 0;
-  if (lens.flipY) { q.x = -q.x; q.z = -q.z; }
-  return q;
-}
-function lens3dDraw(lm, res, W, H) {
-  const T = lens.T, gl = lens.gl, ob = lens.obj[lens.file];
-  if (!ob) return;
-  const p = lensPts(lm, W, H), c = ob.c, at = p[c.at], q = lensRot(res, p.roll), v = new T.Vector3(at.x, at.y, 0);
-  if (gl.domElement.width !== W || gl.domElement.height !== H) { gl.setSize(W, H, false); lens.cam3.right = W; lens.cam3.top = H; lens.cam3.updateProjectionMatrix(); }
-  if (!lens.has) { lens.q.copy(q); lens.p.copy(v); lens.has = true; } else { lens.q.slerp(q, 0.6); lens.p.lerp(v, 0.6); }
-  for (const k in lens.obj) lens.obj[k].pivot.visible = lens.obj[k] === ob;
-  ob.pivot.position.copy(lens.p); ob.pivot.quaternion.copy(lens.q);
-  ob.wrap.position.set(c.o[0] * p.u, c.o[1] * p.u, c.o[2] * p.u);
-  ob.wrap.scale.setScalar(c.w * p.u / ob.sx);
-  gl.render(lens.sc, lens.cam3);
-  arCtx.drawImage(gl.domElement, 0, 0, W, H);
-}
-function lensLoop() {
-  lens.raf = requestAnimationFrame(lensLoop);
-  if (!lens.file || !lens.fl || camVid.readyState < 2 || !camVid.videoWidth) return;
-  const W = camVid.videoWidth, H = camVid.videoHeight;
-  if (arCv.width !== W || arCv.height !== H) { arCv.width = W; arCv.height = H; }
-  arCtx.drawImage(camVid, 0, 0, W, H);
-  if (camVid.currentTime !== lens.last) { lens.last = camVid.currentTime; try { lens.res = lens.fl.detectForVideo(camVid, performance.now()); } catch (e) {} }
-  const lm = lens.res && lens.res.faceLandmarks && lens.res.faceLandmarks[0];
-  if (lm && lens.T) lens3dDraw(lm, lens.res, W, H); else lens.has = false;
-}
-function lensMark(f) { lensBar.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.f === f)); }
-function lensFeed() { arCv.classList.toggle("mirror", cam.facing === "user"); }
-let lensNoteT = 0;
-function lensNote(msg, ms) {
-  let n = $("#lensNote");
-  if (!n) { n = document.createElement("div"); n.id = "lensNote"; document.body.appendChild(n); }
-  n.textContent = msg; n.classList.add("show"); clearTimeout(lensNoteT);
-  if (ms) lensNoteT = setTimeout(() => n.classList.remove("show"), ms);
-}
-async function lensSet(f) {
-  if (lens.busy) return;
-  lens.busy = true; lensMark(f);
-  try {
-    if (!f) { lens.file = ""; arCv.classList.add("hidden"); camVid.classList.remove("hide"); }
-    else {
-      if (!lens.fl || !lens.T || !lens.obj[f]) lensNote("Loading lens… first time takes a few seconds");
-      await lensInit(); await lens3dInit(); await lens3dModel(f);
-      lens.file = f; lens.has = false; lensFeed();
-      arCv.classList.remove("hidden"); camVid.classList.add("hide");
-      if (!lens.raf) lensLoop();
-    }
-    lensMark(f); if (f) lensNote("", 1);
-  } catch (e) {
-    lens.file = ""; arCv.classList.add("hidden"); camVid.classList.remove("hide"); lensMark("");
-    lensNote("Lens error: " + ((e && e.message) || e), 9000);
-  }
-  lens.busy = false;
-}
-function lensShutdown() {
-  cancelAnimationFrame(lens.raf); lens.raf = 0; lens.file = "";
-  arCv.classList.add("hidden"); camVid.classList.remove("hide"); lensMark("");
-}
-function lensRecStream() {
-  if (!lens.file || arCv.classList.contains("hidden") || !arCv.captureStream) return cam.stream;
-  return new MediaStream([...arCv.captureStream(30).getVideoTracks(), ...cam.stream.getAudioTracks()]);
-}
-lensBar.onclick = (e) => { const b = e.target.closest("button"); if (b && !(cam.rec && cam.rec.state === "recording")) lensSet(b.dataset.f); };
 
 async function camStart() {
   camStop();
@@ -807,7 +675,6 @@ async function camStart() {
   camVid.srcObject = stream;
   camVid.classList.toggle("mirror", cam.facing === "user");
   try { await camVid.play(); } catch (e) {}
-  lensFeed();
   const track = stream.getVideoTracks()[0];
   const caps = (track && track.getCapabilities && track.getCapabilities()) || {};
   cam.torch = false;
@@ -847,7 +714,6 @@ async function openCamera(opts) {
 }
 function camClose() {
   soundOff();
-  lensShutdown();
   if (cam.rec && cam.rec.state === "recording") { cam.rec.onstop = null; try { cam.rec.stop(); } catch (e) {} }
   cancelAnimationFrame(cam.raf);
   clearTimeout(cam.cd);
@@ -866,7 +732,7 @@ function camClose() {
 function camStartRec() {
   const mime = CAM_MIMES.find((m) => MediaRecorder.isTypeSupported(m)) || "";
   try {
-    cam.rec = new MediaRecorder(lensRecStream(), Object.assign({ videoBitsPerSecond: 3000000 }, mime ? { mimeType: mime } : {}));
+    cam.rec = new MediaRecorder(cam.stream, Object.assign({ videoBitsPerSecond: 1500000 }, mime ? { mimeType: mime } : {}));
   } catch (err) { return toast("This browser can't record video here."); }
   cam.chunks = [];
   cam.rec.ondataavailable = (e) => { if (e.data && e.data.size) cam.chunks.push(e.data); };
@@ -1053,24 +919,34 @@ async function openSound(id) {
   snd.root = null;
   $(".snd-sheet").classList.remove("full");
   $("#sndPage").classList.remove("hidden");
-  $("#sndGrid").innerHTML = '<p class="snd-hint"><i class="mx-spin"></i></p>';
-  ["#sndCount", "#sndCreators", "#sndLikes"].forEach((k) => ($(k).textContent = "-"));
+  const key = memKey("snd:" + id), old = MEM.get(key);
+  if (old) paintSound(old.root, old.list);
+  else {
+    $("#sndGrid").innerHTML = '<p class="snd-hint"><i class="mx-spin"></i></p>';
+    ["#sndCount", "#sndCreators", "#sndLikes"].forEach((k) => ($(k).textContent = "-"));
+  }
   const root = await fetchOne(id).catch(() => null);
-  if (!root) { closeSound(); return toast("That sound isn't available anymore."); }
+  if (snd.id !== String(id)) return;
+  if (!root) { if (!old) { closeSound(); toast("That sound isn't available anymore."); } return; }
+  let list = [];
+  try {
+    list = await queryPosts((q) => q.eq("type", "video").or(`id.eq.${id},sound_id.eq.${id}`).order("created_at", { ascending: false }).limit(60));
+  } catch (e) { if (old) return; list = []; }
+  if (!list.some((p) => String(p.id) === snd.id)) list.unshift(root);
+  list.sort((a, b) => (String(b.id) === snd.id) - (String(a.id) === snd.id));
+  if (snd.id !== String(id)) return;
+  MEM.set(key, { root, list });
+  paintSound(root, list);
+}
+function paintSound(root, list) {
   snd.root = root;
   setAv($("#sndAv"), root.avatar, root.user);
   $("#sndName").textContent = root.name;
   $("#sndSub").textContent = "@" + root.user + " \u00b7 " + new Date(root.time).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-  let list = [];
-  try {
-    list = await queryPosts((q) => q.eq("type", "video").or(`id.eq.${id},sound_id.eq.${id}`).order("created_at", { ascending: false }).limit(60));
-  } catch (e) { list = []; }
-  if (!list.some((p) => String(p.id) === snd.id)) list.unshift(root);
-  list.sort((a, b) => (String(b.id) === snd.id) - (String(a.id) === snd.id));
   $("#sndCount").textContent = fmt(list.length);
   $("#sndCreators").textContent = fmt(new Set(list.map((p) => p.uid)).size);
   $("#sndLikes").textContent = fmt(list.reduce((n, p) => n + (p.likes || 0), 0));
-  $("#sndGrid").innerHTML = list.map((p) => `<button type="button" class="snt" data-id="${esc(p.id)}"><video src="${esc(p.img)}#t=0.1" muted playsinline preload="metadata"></video>${String(p.id) === snd.id ? "<em>Original</em>" : ""}<span class="sl">${icon("heart")}${fmt(p.likes || 0)}</span></button>`).join("");
+  keep($("#sndGrid"), list.map((p) => `<button type="button" class="snt" data-id="${esc(p.id)}"><video src="${esc(p.img)}#t=0.1" muted playsinline preload="metadata"></video>${String(p.id) === snd.id ? "<em>Original</em>" : ""}<span class="sl">${icon("heart")}${fmt(p.likes || 0)}</span></button>`).join(""));
 }
 
 $("#sndWave").innerHTML = Array.from({ length: 24 }, (_, i) => `<i style="--h:${6 + Math.round(Math.abs(Math.sin(i * 1.7)) * 14)}px;--d:${i * 50}ms"></i>`).join("");
@@ -1123,15 +999,17 @@ function closeVidCard() {
   $$("#vcCard video").forEach((v) => { v.pause(); const m = mxGet(v, false); if (m) m.setSound(""); });
   $("#vcSheet").classList.add("hidden");
   $("#vcCard").innerHTML = "";
+  { const sr = document.getElementById("mxSearch"); if (sr) sr.classList.remove("lowz"); if (window.mixoSrPlay) window.mixoSrPlay(); }
 }
 const gridIds = (sel) => $$(sel).map((t) => String(t.dataset.id));
 // ctx = the ids of the videos you can scroll through (only the ones from the grid you tapped in)
 async function openVidCard(id, ctx) {
   if (!sb) return;
   pauseAll();
+  { const sr = document.getElementById("mxSearch"); if (sr && !sr.classList.contains("hidden")) { sr.classList.add("lowz"); if (window.mixoSrPause) window.mixoSrPause(); } }
   id = String(id);
   let first = postCache.get(id);
-  if (!first) { try { first = await fetchOne(id); } catch (err) { return toast(socialErr(err)); } }
+  if (!first) { try { first = await fetchOne(id); } catch (err) { const sr0 = document.getElementById("mxSearch"); if (sr0) sr0.classList.remove("lowz"); if (window.mixoSrPlay) window.mixoSrPlay(); return toast(socialErr(err)); } }
   let ids = (ctx && ctx.length ? ctx : [id]).map(String);
   if (ids.indexOf(id) < 0) ids = [id];
   const list = ids.map((k) => postCache.get(k)).filter((p) => p && p.type === "video" && p.img);
@@ -1436,7 +1314,9 @@ async function loadStats(uid) {
     sb.from("follows").select("follower_id", head).eq("following_id", uid),
     sb.from("post_likes").select("post_id,posts!inner(user_id)", head).eq("posts.user_id", uid),
   ]);
-  return { following: a.count || 0, followers: b.count || 0, likes: c.count || 0 };
+  const s = { following: a.count || 0, followers: b.count || 0, likes: c.count || 0 };
+  STATS.set(uid, s);
+  return s;
 }
 function showStats(prefix, s) {
   $("#" + prefix + "Following").textContent = fmt(s.following);
@@ -1459,20 +1339,25 @@ async function refreshCreatorStats(uid) {
 let listUsers = [];
 async function openList(kind, uid) {
   if (!sb || !uid) return;
-  const followers = kind === "followers";
+  const followers = kind === "followers", box = $("#lsBody"), key = "list:" + kind + ":" + uid;
   $("#lsTitle").textContent = followers ? "Followers" : "Following";
-  $("#lsBody").innerHTML = '<p class="hint"><i class="mx-spin"></i></p>';
+  box.dataset.key = key;
+  const had = recall(box, key);
+  if (!had) box.innerHTML = '<p class="hint"><i class="mx-spin"></i></p>';
   $("#listSheet").classList.remove("hidden");
   const r = await sb.from("follows")
     .select("p:profiles!" + (followers ? "follower_id" : "following_id") + "(id,username,display_name,avatar_url,bio,country)")
     .eq(followers ? "following_id" : "follower_id", uid)
     .order("created_at", { ascending: false }).limit(100);
-  if (r.error) { $("#lsBody").innerHTML = `<p class="hint">${esc(socialErr(r.error))}</p>`; return; }
-  listUsers = r.data.map((x) => x.p).filter((p) => p && !social.blocked.has(p.id));
-  $("#lsBody").innerHTML = listUsers.length
-    ? listUsers.map((p, i) => `<button type="button" class="lrow" data-i="${i}"><div class="lav"></div><div class="ltx"><b>${esc(p.display_name || p.username)}</b><span>@${esc(p.username)}</span></div></button>`).join("")
+  if (box.dataset.key !== key) return; // another list was opened meanwhile
+  if (r.error) { if (!had) box.innerHTML = `<p class="hint">${esc(socialErr(r.error))}</p>`; return; }
+  const users = r.data.map((x) => x.p).filter((p) => p && !social.blocked.has(p.id));
+  const html = users.length
+    ? users.map((p, i) => `<button type="button" class="lrow" data-i="${i}"><div class="lav" data-av="${esc(p.avatar_url || "")}"></div><div class="ltx"><b>${esc(p.display_name || p.username)}</b><span>@${esc(p.username)}</span></div></button>`).join("")
     : `<p class="hint">${followers ? "No followers yet." : "Not following anyone yet."}</p>`;
-  $$("#lsBody .lav").forEach((el, i) => setAv(el, listUsers[i].avatar_url, listUsers[i].username));
+  const after = () => { listUsers = users; $$("#lsBody .lav").forEach((el, i) => setAv(el, users[i].avatar_url, users[i].username)); };
+  put(box, key, html, after);
+  listUsers = users;
 }
 $("#listSheet").addEventListener("click", (e) => {
   if (e.target.id === "listSheet") return $("#listSheet").classList.add("hidden");
@@ -1508,7 +1393,7 @@ function openCreator(v) {
   setAv($("#cAvatar"), v.avatar, v.user);
   $("#cName").textContent = v.name;
   $("#cUser").textContent = "@" + v.user;
-  showStats("c", v.profile || { following: 0, followers: 0, likes: 0 });
+  showStats("c", STATS.get(v.uid) || v.profile || { following: 0, followers: 0, likes: 0 });
   $("#cBio").innerHTML = md(v.bio || ""); trFresh($("#cBio"));
   paintLink($("#cLink"), "");
   setLoc($("#cCountry"), v.country, "Not set");
@@ -1525,6 +1410,7 @@ function openCreator(v) {
   $("#cBannerImg").classList.add("hidden");
   const cbv = $("#cBanner video.bvid"); if (cbv) { cbv.pause(); cbv.classList.add("hidden"); }
   $("#cGrid").innerHTML = "";
+  if (v.uid && PROFS.has(v.uid)) paintCreatorProfile(PROFS.get(v.uid));
   if (v.uid && sb) { loadCreatorProfile(v.uid); loadCreatorPosts(); }
 }
 $("#backBtn").onclick = () => go(state.prev || "home");
@@ -1585,6 +1471,29 @@ function clipHTML(v) {
 
 const TOPIC_BG = ["linear-gradient(135deg,#0b1f66,#1f5bff)", "linear-gradient(135deg,#3a0f66,#7a3bff)", "linear-gradient(135deg,#06425a,#19b6d3)", "linear-gradient(135deg,#5a0f3a,#e8497a)", "linear-gradient(135deg,#0f4a2e,#2fbf7a)", "linear-gradient(135deg,#5a3a0f,#f2a03b)"];
 function topicBg(id) { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return TOPIC_BG[h % TOPIC_BG.length]; }
+// ---------- "nothing found" picture: a microscope looking for it ----------
+window.mxMicro = `<svg viewBox="0 0 160 160" aria-hidden="true"><defs>
+    <linearGradient id="meG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5fd4ff"/><stop offset="1" stop-color="#8f5bff"/></linearGradient>
+    <linearGradient id="meF" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c43cc"/><stop offset="1" stop-color="#0c1a6a"/></linearGradient>
+    <radialGradient id="meB" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#5a78ff" stop-opacity=".32"/><stop offset="1" stop-color="#5a78ff" stop-opacity="0"/></radialGradient></defs>
+    <circle cx="80" cy="82" r="76" fill="url(#meB)"/>
+    <rect x="30" y="132" width="100" height="12" rx="6" fill="url(#meG)"/>
+    <path d="M104 130 C146 126 146 66 104 46" fill="none" stroke="url(#meG)" stroke-width="10" stroke-linecap="round"/>
+    <rect x="44" y="114" width="56" height="8" rx="4" fill="url(#meG)"/>
+    <g transform="rotate(-22 76 68)">
+      <rect x="66" y="12" width="22" height="14" rx="5" fill="url(#meG)"/>
+      <rect x="62" y="24" width="30" height="54" rx="9" fill="url(#meF)" stroke="url(#meG)" stroke-width="5"/>
+      <rect x="68" y="78" width="18" height="12" rx="4" fill="url(#meG)"/>
+      <rect x="71" y="90" width="12" height="10" rx="3" fill="url(#meG)"/>
+    </g>
+    <circle cx="58" cy="109" r="4.5" fill="#ff7ad9"/>
+    <path d="M26 46 l3 8 l8 3 l-8 3 l-3 8 l-3-8 l-8-3 l8-3z" fill="#7fe0ff"/>
+    <path d="M132 98 l2 5 l5 2 l-5 2 l-2 5 l-2-5 l-5-2 l5-2z" fill="#c9a8ff"/>
+  </svg>`;
+function emptyArt(title) {
+  // the picture says it all: no title, no extra text
+  return `<div class="mx-empty" role="img" aria-label="${esc(title || "Nothing found")}"><img src="ERROR.PNG" alt="" onerror="this.insertAdjacentHTML('afterend', window.mxMicro); this.remove();"></div>`;
+}
 const emptyFeed = (msg) => `<div class="empty"><svg class="ic big"><use href="#i-video"/></svg><p>${msg}</p></div>`;
 
 async function renderFeed() {
@@ -1614,6 +1523,7 @@ async function renderFeed() {
 }
 
 // autoplay the video that fills the screen, pause the rest
+let ioFar = null;
 function watchVideos() {
   if (io) io.disconnect();
   MIXO.current = null;
@@ -1634,6 +1544,21 @@ function watchVideos() {
     });
   }, { root: $("#feed"), threshold: 0.7 });
   $$("#feed video.vid").forEach((v) => { v.playsInline = true; v.setAttribute("playsinline", ""); io.observe(v); });
+  // only the videos near the screen stay loaded (saves memory and decoders on phones)
+  if (ioFar) ioFar.disconnect();
+  ioFar = new IntersectionObserver((entries) => {
+    entries.forEach((en) => {
+      const v = en.target;
+      if (en.isIntersecting) {
+        if (v.dataset.src && !v.getAttribute("src")) { v.setAttribute("src", v.dataset.src); }
+      } else if (v !== MIXO.current && v.getAttribute("src")) {
+        v.dataset.src = v.getAttribute("src");
+        try { v.pause(); } catch (e) {}
+        v.removeAttribute("src"); v.preload = "metadata"; v.load();
+      }
+    });
+  }, { root: $("#feed"), rootMargin: "300% 0px 300% 0px", threshold: 0 });
+  $$("#feed video.vid").forEach((v) => ioFar.observe(v));
   warmStart();
 }
 function pauseAll() { $$("video.vid").forEach((v) => v.pause()); }
@@ -1667,7 +1592,7 @@ function clipClick(e) {
   const act = el.dataset.act;
   const inCard = !!el.closest("#vcCard");
 
-  if (act === "profile") { if (inCard) { closeVidCard(); closeSound(); } openCreator(v); }
+  if (act === "profile") { if (inCard) { closeVidCard(); closeSound(); } { const sr = document.getElementById("mxSearch"); if (sr) sr.classList.add("hidden"); } openCreator(v); }
   else if (act === "follow") toggleFollow(v.uid, v.user); else if (act === "like") { if (MIXO.user) toggleLike(v.id); else setLike(v, !state.liked.has(v.id)); }
   else if (act === "save") {
     toggleSave(v.id);
@@ -1676,6 +1601,7 @@ function clipClick(e) {
   else if (act === "sound") {
     const sid = String(v.soundId || v.id);
     if (inCard) { closeVidCard(); if (!$("#sndPage").classList.contains("hidden") && snd.id === sid) return; }
+    { const sr = document.getElementById("mxSearch"); if (sr) sr.classList.add("hidden"); }
     openSound(sid);
   }
   else if (act === "more") postMore(v);
@@ -2068,7 +1994,7 @@ async function queryPosts(mod) {
 const comSheet = $("#comSheet"), comList = $("#comList");
 let comId = null, comReply = null, comImg = null;
 const COM_BASE = "id,user_id,body,created_at,profiles!user_id(username,avatar_url)";
-function clearReply() { comReply = null; $("#comReply").classList.add("hidden"); }
+function comClearReply() { comReply = null; $("#comReply").classList.add("hidden"); }
 function clearComImg() {
   comImg = null;
   const img = $("#comPrev img");
@@ -2076,7 +2002,7 @@ function clearComImg() {
   img.removeAttribute("src");
   $("#comPrev").classList.add("hidden");
 }
-function setReply(id, user, isReply) {
+function comSetReply(id, user, isReply) {
   comReply = { id, user };
   $("#comReply span").textContent = "Replying to @" + user;
   $("#comReply").classList.remove("hidden");
@@ -2086,15 +2012,21 @@ function setReply(id, user, isReply) {
 // silent = keep what is on screen until the new list arrives (used after sending / deleting)
 async function loadComments(silent, keepScroll) {
   const forId = comId, was = comList.scrollTop;
-  if (!silent) comList.innerHTML = '<p class="cmt-empty"><i class="mx-spin"></i></p>';
+  const key = "com:" + forId;
+  let had = false;
+  if (!silent) {
+    had = recall(comList, key);
+    if (had) comList.scrollTop = comList.scrollHeight;
+    else comList.innerHTML = '<p class="cmt-empty"><i class="mx-spin"></i></p>';
+  }
   const q = (cols) => sb.from("post_comments").select(cols).eq("post_id", comId).order("created_at", { ascending: true });
   let r = await q(COM_BASE + ",image_url,parent_id,video_url");
   if (r.error) r = await q(COM_BASE + ",image_url,parent_id");
   if (r.error) r = await q(COM_BASE);
   if (forId !== comId) return;
-  if (r.error) { if (!silent) comList.innerHTML = `<p class="cmt-empty">${esc(socialErr(r.error))}</p>`; return; }
+  if (r.error) { if (!silent && !had) comList.innerHTML = `<p class="cmt-empty">${esc(socialErr(r.error))}</p>`; return; }
   r.data = r.data.filter((c) => !social.blocked.has(c.user_id));
-  if (!r.data.length) { comList.innerHTML = '<p class="cmt-empty">No comments yet. Be the first.</p>'; return; }
+  if (!r.data.length) { put(comList, key, '<p class="cmt-empty">No comments yet. Be the first.</p>'); return; }
   const me = MIXO.user && MIXO.user.id, owner = (postCache.get(String(comId)) || {}).uid;
   const kids = {};
   r.data.filter((c) => c.parent_id).forEach((c) => (kids[c.parent_id] = kids[c.parent_id] || []).push(c));
@@ -2104,38 +2036,23 @@ async function loadComments(silent, keepScroll) {
     const av = p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="">` : esc(u[0].toUpperCase());
     return `<div class="cmt"><div class="pc-av sm go-prof" data-uid="${esc(c.user_id || "")}">${av}</div><div class="cb"><b class="go-prof" data-uid="${esc(c.user_id || "")}">@${esc(u)}</b><span>${ago(c.created_at)}</span>${c.body ? `<p>${md(c.body)}</p>` : ""}${c.image_url ? `<img class="cmt-img" src="${esc(c.image_url)}" alt="" loading="lazy">` : ""}${c.video_url ? `<video class="cmt-vid" src="${esc(c.video_url)}" controls playsinline preload="metadata"></video>` : ""}<button type="button" class="cmt-rep" data-top="${esc(topId)}" data-user="${esc(u)}" data-reply="${c.parent_id ? 1 : 0}">${icon("cmreply")}Reply</button>${(owner === me && c.user_id !== me) ? `<button type="button" class="cmt-vrep" data-top="${esc(topId)}" data-user="${esc(u)}">${icon("video")}Reply with video</button>` : ""}${(c.user_id === me || owner === me) ? `<button type="button" class="cmt-del" data-cid="${esc(c.id)}" data-own="${c.user_id === me ? 1 : 0}" data-img="${esc(c.image_url || "")}" data-vid="${esc(c.video_url || "")}" aria-label="Delete comment">${icon("trash")}</button>` : ""}</div></div>`;
   };
-  comList.innerHTML = r.data.filter((c) => !c.parent_id).map((c) =>
-    one(c, c.id) + (kids[c.id] ? `<div class="cmt-kids">${kids[c.id].map((k) => one(k, c.id)).join("")}</div>` : "")).join("");
-  comList.scrollTop = keepScroll ? was : comList.scrollHeight;
+  const before = comList.scrollTop;
+  put(comList, key, r.data.filter((c) => !c.parent_id).map((c) =>
+    one(c, c.id) + (kids[c.id] ? `<div class="cmt-kids">${kids[c.id].map((k) => one(k, c.id)).join("")}</div>` : "")).join(""));
+  comList.scrollTop = keepScroll ? was : had ? before : comList.scrollHeight;
 }
 function openComments(id) {
   if (!MIXO.user || !sb) return toast("Log in to comment");
   { const p0 = postCache.get(String(id)); if (p0 && p0.allowComments === false) return toast("Comments are turned off for this post"); }
   comId = id;
-  clearReply(); clearComImg();
+  comClearReply(); clearComImg();
   $("#comIn").value = "";
   $(".cpanel").classList.remove("full");
   comSheet.classList.remove("hidden");
   loadComments();
 }
 comSheet.onclick = (e) => { if (e.target.id === "comSheet") comSheet.classList.add("hidden"); };
-// drag the handle / title: up = full screen, down = back to normal, down again = close
-(function comDrag() {
-  const panel = $(".cpanel");
-  [$(".com-grab"), $(".cpanel h3")].forEach((el) => {
-    let y0 = null;
-    el.addEventListener("pointerdown", (e) => { y0 = e.clientY; try { el.setPointerCapture(e.pointerId); } catch (err) {} });
-    el.addEventListener("pointermove", (e) => {
-      if (y0 === null) return;
-      const dy = e.clientY - y0;
-      if (dy < -36) { panel.classList.add("full"); y0 = e.clientY; }
-      else if (dy > 36) { if (panel.classList.contains("full")) panel.classList.remove("full"); else comSheet.classList.add("hidden"); y0 = null; }
-    });
-    const end = () => { y0 = null; };
-    el.addEventListener("pointerup", end);
-    el.addEventListener("pointercancel", end);
-  });
-})();
+
 comList.addEventListener("click", (e) => {
   const gp = e.target.closest(".go-prof");
   if (gp && gp.dataset.uid) return openUserById(gp.dataset.uid);
@@ -2144,9 +2061,9 @@ comList.addEventListener("click", (e) => {
   const v = e.target.closest(".cmt-vrep");
   if (v) return openCamera({ reply: { parent: v.dataset.top, user: v.dataset.user } });
   const b = e.target.closest(".cmt-rep");
-  if (b) setReply(b.dataset.top, b.dataset.user, b.dataset.reply === "1");
+  if (b) comSetReply(b.dataset.top, b.dataset.user, b.dataset.reply === "1");
 });
-$("#comReply button").onclick = () => { clearReply(); $("#comIn").value = ""; };
+$("#comReply button").onclick = () => { comClearReply(); $("#comIn").value = ""; };
 $("#comPrev button").onclick = clearComImg;
 $("#comAttach").onclick = () => $("#comFile").click();
 $("#comFile").onchange = async (e) => {
@@ -2178,7 +2095,7 @@ $("#comForm").addEventListener("submit", async (e) => {
     if (comReply) row.parent_id = comReply.id;
     const r = await sb.from("post_comments").insert(row);
     if (r.error) throw r.error;
-    $("#comIn").value = ""; clearReply(); clearComImg();
+    $("#comIn").value = ""; comClearReply(); clearComImg();
     const p = postCache.get(String(comId));
     if (p) { p.comments++; paintPost(comId); }
     loadComments(true);
@@ -2245,6 +2162,7 @@ async function deletePost(id) {
     const path = storagePath(p.img, bucket);
     if (path) sb.storage.from(bucket).remove([path]);
   }
+  MEM.clear();
   postCache.delete(k);
   social.likes.delete(k);
   social.saves.delete(k);
@@ -2256,6 +2174,7 @@ async function deletePost(id) {
 }
 
 async function deleteComment(btn) {
+  MEM.clear();
   const ok = await confirmBox("Delete this comment?", "Replies to it are deleted too.", "Delete");
   if (!ok) return;
   const r = await sb.from("post_comments").delete().eq("id", btn.dataset.cid).select("id");
@@ -2286,7 +2205,8 @@ async function loadExplore() {
   const box = $("#exGrid"), tab = exTab;
   if (!box) return;
   if (!MIXO.user || !sb) { box.innerHTML = exEmpty("Log in to explore posts."); return; }
-  box.innerHTML = exEmpty("Loading...");
+  const key = "ex:" + tab, had = recall(box, key);
+  if (!had) box.innerHTML = '<div class="empty"><i class="mx-spin"></i></div>';
   try {
     let list = await fetchPosts(tab === 0 ? ["photo"] : tab === 1 ? ["topic"] : ["photo", "topic"]);
     if (tab !== exTab) return;
@@ -2294,9 +2214,9 @@ async function loadExplore() {
       list = list.filter((p) => p.likes >= 5000);
       list.sort((a, b) => b.likes - a.likes || b.comments - a.comments || new Date(b.time) - new Date(a.time));
     }
-    box.innerHTML = list.length ? '<div class="pcl">' + list.map(postCard).join("") + "</div>"
-      : exEmpty(["No pictures yet.<br>Photo posts will appear here.", "No topics yet.<br>Topics will appear here.", "Nothing trending yet."][tab], tab === 2);
-  } catch (err) { if (tab === exTab) box.innerHTML = exEmpty(esc(socialErr(err))); }
+    put(box, key, list.length ? '<div class="pcl">' + list.map(postCard).join("") + "</div>"
+      : emptyArt(["No pictures yet", "No topics yet", "Nothing trending yet"][tab], "New posts will show up here."));
+  } catch (err) { if (!had && tab === exTab) box.innerHTML = exEmpty(esc(socialErr(err))); }
 }
 $$("#explore .seg button").forEach((b, i) => b.addEventListener("click", () => { exTab = i; loadExplore(); }));
 $("#exGrid").addEventListener("click", cardTap);
@@ -2312,6 +2232,7 @@ async function loadMyPosts() {
   const tab = pTab, sub = sTab;
   if (!MIXO.user || !sb) { g.innerHTML = '<div class="pempty">Log in to see your posts.</div>'; return; }
   const type = P_TYPES[tab === 3 ? sub : tab];
+  const key = "mp:" + tab + ":" + (tab === 3 ? sub : 0), had = recall(g, key);
   let list = [];
   try {
     if (tab === 3) {
@@ -2327,18 +2248,18 @@ async function loadMyPosts() {
       list = await queryPosts((q) => q.eq("user_id", MIXO.user.id).eq("type", type).order("created_at", { ascending: false }));
     }
   } catch (err) {
-    if (tab === pTab && sub === sTab) g.innerHTML = `<div class="pempty">${esc(socialErr(err))}</div>`;
+    if (!had && tab === pTab && sub === sTab) g.innerHTML = `<div class="pempty">${esc(socialErr(err))}</div>`;
     return;
   }
   if (tab !== pTab || sub !== sTab) return;
   if (!list.length) {
     const word = { video: "videos", topic: "topics", photo: "photos" }[type];
-    g.innerHTML = `<div class="pempty">${tab === 3 ? `No saved ${word} yet.<br>Tap the save icon on a post.` : `No ${word} yet.`}</div>`;
+    put(g, key, emptyArt(tab === 3 ? "Nothing saved yet" : `No ${word} yet`, tab === 3 ? "Tap Save on a post and it will show up here." : "What you post will show up here."));
     return;
   }
-  g.innerHTML = type === "video"
+  put(g, key, type === "video"
     ? '<div class="pgrid">' + list.map(videoTile).join("") + "</div>"
-    : '<div class="pcl pcl-p">' + list.map(postCard).join("") + "</div>";
+    : '<div class="pcl pcl-p">' + list.map(postCard).join("") + "</div>");
 }
 $$("#pTabs button").forEach((b, i) => b.addEventListener("click", () => {
   pTab = i;
@@ -2474,7 +2395,7 @@ function decBody(body) {
   const sm = m[1] === "s" && /^story:(.+)$/.exec(m[2]);
   return { kind: m[1], snip: sm ? "" : m[2], text: m[3], story: sm ? sm[1] : "" };
 }
-function snipOf(m) { return m.kind === "image" ? "📷 Photo" : m.kind === "voice" ? "🎙️ Voice message" : decBody(m.body).text.replace(/\s+/g, " ").slice(0, 90); }
+function snipOf(m) { return m.kind === "image" ? "Photo" : m.kind === "voice" ? "Voice message" : decBody(m.body).text.replace(/\s+/g, " ").slice(0, 90); }
 
 function inboxErr(e) {
   const m = (e && e.message) || "";
@@ -2531,11 +2452,33 @@ function previewOf(c) {
   return t;
 }
 
+const SVG_ATTR = 'viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+const VOICE_BADGE = '<i class="pvbadge v" role="img" aria-label="Voice message"><svg ' + SVG_ATTR + '><rect x="9" y="3.5" width="6" height="10" rx="3" fill="#fff" stroke="none"/><path d="M6 11.5a6 6 0 0 0 12 0M12 17.5v3"/></svg></i>';
+const PHOTO_BADGE = '<i class="pvbadge p" role="img" aria-label="Photo"><svg ' + SVG_ATTR + '><rect x="4" y="5" width="16" height="14" rx="3.5"/><circle cx="9" cy="10" r="1.6" fill="#fff" stroke="none"/><path d="M5 17l4.5-4.5 3 3L15 13l4 4"/></svg></i>';
+const prevHtml = (t) => (t === "📷" ? PHOTO_BADGE : t === "🎙️" ? VOICE_BADGE : esc(t));
 const STORY_BADGE = '<i class="stbadge"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2" fill="none" stroke="#fff" stroke-width="1.8" stroke-dasharray="3.4 2.3" stroke-linecap="round"/><path d="M10 8.5v7l5.8-3.5z" fill="#fff"/></svg></i>';
 const isStoryMsg = (c) => decBody(c.last_message || "").kind === "s";
+// Archive and delete are remembered on this phone, separately for each account.
+// a = archived chat ids, d = deleted chats -> time of the last message that was removed
+const boxKey = () => "mixo_box_" + meId();
+function boxState() {
+  try { const o = JSON.parse(localStorage.getItem(boxKey()) || "{}"); return { a: o.a || {}, d: o.d || {} }; } catch (e) { return { a: {}, d: {} }; }
+}
+function boxSave(o) { try { localStorage.setItem(boxKey(), JSON.stringify(o)); } catch (e) { toast("Couldn't save. Your phone storage may be full."); } }
+const isGone = (c, st) => !!st.d[c.id] && new Date(c.last_message_at) <= new Date(st.d[c.id]); // a newer message brings it back
+function chatRow(c, st, archived) {
+  return `<div class="swr${inbox.unread.get(c.id) ? " unread" : ""}" data-c="${esc(c.id)}"><div class="sw-track">__ROW__<div class="sw-acts">` +
+    `<button type="button" class="sw-arc" data-sw="arc">${archived ? UNARC_ART : ARC_ART}<span>${archived ? "Unarchive" : "Archive"}</span></button>` +
+    `<button type="button" class="sw-del" data-sw="del">${icon("trash")}<span>Delete</span></button></div></div></div>`;
+}
+const swArt = (d) => '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="5" rx="1.500"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9"/><path d="' + d + '"/></svg>';
+const ARC_ART = swArt("M12 11.500v5M9.500 14.500l2.500 2.500 2.500-2.500"), UNARC_ART = swArt("M12 17v-5M9.500 14l2.500-2.500 2.500 2.500");
+
 function renderInbox() {
-  const reqs = inbox.convs.filter(isReq);
-  const msgs = inbox.convs.filter(isMsg);
+  const st0 = boxState(), live = inbox.convs.filter((c) => !isGone(c, st0));
+  const reqs = live.filter((c) => isReq(c) && !st0.a[c.id]);
+  const msgs = live.filter((c) => isMsg(c) && !st0.a[c.id]);
+  renderArchive(live.filter((c) => st0.a[c.id]), st0);
   const unreadMsgs = msgs.reduce((n, c) => n + (cpGet(otherOf(c)).m ? 0 : (inbox.unread.get(c.id) || 0)), 0);
   const unreadAct = actUnread();
   inbox.base = unreadMsgs + reqs.length;
@@ -2553,13 +2496,20 @@ function renderInbox() {
     box.innerHTML = `<div class="empty">${icon("inbox").replace('class="ic"', 'class="ic big"')}<p>${inbox.tab === "req" ? "No message requests." : MIXO.user ? "No messages yet.<br>Follow people and say hello." : "Log in to see your messages."}</p></div>`;
     return;
   }
-  box.innerHTML = list.map((c) => {
-    const p = inbox.profiles.get(otherOf(c)) || {};
-    const n = inbox.unread.get(c.id) || 0;
-    const prev = previewOf(c);
-    return `<button type="button" class="irow" data-c="${esc(c.id)}"><div class="iav"></div><div class="itx"><b>${esc(p.display_name || p.username || "User")}${cpGet(otherOf(c)).p ? icon("pin").replace('class="ic"', 'class="ic pinmk"') : ""}</b><span class="${n ? "new" : ""}">${isStoryMsg(c) ? STORY_BADGE : ""}${esc(prev)}</span></div><div class="imeta"><small>${ago(c.last_message_at)}</small>${n ? `<i class="bdg">${n}</i>` : ""}</div></button>`;
-  }).join("");
-  $$("#inList .iav").forEach((el, i) => { const p = inbox.profiles.get(otherOf(list[i])) || {}; setAv(el, p.avatar_url, p.username); });
+  keep(box, list.map((c) => swipeRow(c, st0, false)).join(""), () => paintRowPics("#inList"));
+}
+function rowHtml(c) {
+  const p = inbox.profiles.get(otherOf(c)) || {};
+  const n = inbox.unread.get(c.id) || 0;
+  const prev = previewOf(c);
+  return `<button type="button" class="irow" data-c="${esc(c.id)}"><div class="iav" data-av="${esc(p.avatar_url || "")}"></div><div class="itx"><b>${esc(p.display_name || p.username || "User")}${cpGet(otherOf(c)).p ? icon("pin").replace('class="ic"', 'class="ic pinmk"') : ""}</b><span class="${n ? "new" : ""}">${isStoryMsg(c) ? STORY_BADGE : ""}${prevHtml(prev)}</span></div><div class="imeta"><small>${ago(c.last_message_at)}</small>${n ? `<i class="bdg">${n}</i>` : ""}</div></button>`;
+}
+function swipeRow(c, st, archived) { return chatRow(c, st, archived).replace("__ROW__", () => rowHtml(c)); }
+function paintRowPics(sel) {
+  $$(sel + " .swr").forEach((w) => {
+    const c = inbox.convs.find((x) => x.id === w.dataset.c), p = (c && inbox.profiles.get(otherOf(c))) || {};
+    setAv($(".iav", w), p.avatar_url, p.username);
+  });
 }
 $("#inTabMsg").addEventListener("click", () => { inbox.tab = "msg"; renderInbox(); });
 $("#inTabReq").addEventListener("click", () => { inbox.tab = "req"; renderInbox(); });
@@ -2592,8 +2542,7 @@ function renderActivity(box) {
     box.innerHTML = `<div class="empty">${BELL.replace('class="ic bell"', 'class="ic big bell"')}<p>No activity yet.</p></div>`;
     return;
   }
-  box.innerHTML = items.map(actRow).join("");
-  $$("#inList .aav .lav").forEach((el) => { const p = inbox.profiles.get(el.dataset.uid); if (p && p.avatar_url) setAv(el, p.avatar_url, p.display_name || p.username); });
+  keep(box, items.map(actRow).join(""), () => $$("#inList .aav .lav").forEach((el) => { const p = inbox.profiles.get(el.dataset.uid); if (p && p.avatar_url) setAv(el, p.avatar_url, p.display_name || p.username); }));
   // opening the tab counts as reading everything (only when the Inbox page is really on screen)
   if ($("#inbox").classList.contains("on") && items.some((x) => x.at > ACT.seen)) {
     actMarkSeen();
@@ -2712,7 +2661,8 @@ async function loadChatMsgs() {
   const r = await sb.from("messages").select("*").eq("conversation_id", id).order("created_at", { ascending: false }).limit(100);
   if (!chat.open || !chat.conv || chat.conv.id !== id) return;
   if (r.error) return toast(inboxErr(r.error));
-  chat.msgs = (r.data || []).reverse();
+  const cut = boxState().d[id];
+  chat.msgs = (r.data || []).reverse().filter((m) => !cut || new Date(m.created_at) > new Date(cut));
   await signMedia(chat.msgs);
   await loadReacts();
   if (!chat.open || !chat.conv || chat.conv.id !== id) return;
@@ -2931,15 +2881,31 @@ chatBody.addEventListener("pointerdown", (e) => {
 });
 ["pointerup", "pointermove", "pointercancel", "scroll"].forEach((ev) => chatBody.addEventListener(ev, () => clearTimeout(lpTimer), true));
 chatBody.addEventListener("contextmenu", (e) => e.preventDefault());
-// swipe a message to the right to reply
+// swipe a message to the right to reply: the bubble follows your finger, let go past the mark to reply
 let swp = null;
-chatBody.addEventListener("touchstart", (e) => { const bw = e.target.closest(".bw"); swp = bw && e.touches.length === 1 ? { bw, x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }, { passive: true });
+chatBody.addEventListener("touchstart", (e) => { const bw = e.target.closest(".bw"); swp = bw && e.touches.length === 1 ? { bw, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, on: false, buzz: false } : null; }, { passive: true });
 chatBody.addEventListener("touchmove", (e) => {
   if (!swp) return;
   const dx = e.touches[0].clientX - swp.x, dy = Math.abs(e.touches[0].clientY - swp.y);
-  if (dy > 28) { swp = null; return; }
-  if (dx > 64) { const id = swp.bw.dataset.m; swp = null; clearTimeout(lpTimer); if (navigator.vibrate) navigator.vibrate(8); setReply(id); }
+  if (!swp.on) {
+    if (dy > 14 && dy > Math.abs(dx)) { swp = null; return; }
+    if (dx < 10) return;
+    swp.on = true; clearTimeout(lpTimer); swp.bw.classList.remove("swb");
+  }
+  swp.dx = Math.max(0, dx);
+  swp.bw.style.transform = "translateX(" + Math.min(swp.dx * 0.7, 96) + "px)";
+  if (swp.dx >= 70 && !swp.buzz) { swp.buzz = true; if (navigator.vibrate) navigator.vibrate(8); }
 }, { passive: true });
+function swpEnd() {
+  if (!swp) return;
+  const s = swp; swp = null;
+  if (!s.on) return;
+  s.bw.classList.add("swb"); s.bw.style.transform = "";
+  setTimeout(() => s.bw.classList.remove("swb"), 260);
+  if (s.dx >= 70) setReply(s.bw.dataset.m);
+}
+chatBody.addEventListener("touchend", swpEnd, { passive: true });
+chatBody.addEventListener("touchcancel", swpEnd, { passive: true });
 chatBody.addEventListener("dblclick", (e) => { const bw = e.target.closest(".bw"); if (bw) reactTo(bw.dataset.m, "❤️"); });
 chatBody.addEventListener("click", (e) => {
   const bq = e.target.closest(".bq.st");
@@ -2990,7 +2956,7 @@ const sendSignal = (kind, data) => sb.from("call_signals").insert({ call_id: cal
 const micOpts = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } };
 
 function callCleanup() {
-  const prevState = call.state;
+  const prevState = call.state, prevPeer = call.peer, prevCallId = call.id, prevMs = call.t0 ? Date.now() - call.t0 : 0;
   agoraLeave();
   clearTimeout(call.ring);
   clearInterval(call.tick);
@@ -3002,6 +2968,7 @@ function callCleanup() {
   $("#clMute").classList.remove("on");
   cxRetrack();
   cxAfterCall(prevState);
+  if (prevState === "live" && prevPeer && prevMs > 8000) setTimeout(() => { try { rateOpen(prevPeer, prevCallId); } catch (e) {} }, 500);
 }
 async function callEnd(status) {
   const id = call.id;
@@ -3325,6 +3292,7 @@ async function blockUserFlow(uid, user) {
   if (!ok) return;
   const r = await sb.rpc("block_user", { p_user: uid });
   if (r.error) return toast(safeErr(r.error));
+  MEM.clear(); STATS.clear();
   social.blocked.add(uid);
   social.following.delete(uid);
   videos = videos.filter((v) => v.uid !== uid);
@@ -3339,6 +3307,7 @@ async function blockUserFlow(uid, user) {
   toast("Blocked @" + user);
 }
 async function unblockUser(uid, user) {
+  MEM.clear();
   const r = await sb.rpc("unblock_user", { p_user: uid });
   if (r.error) return toast(safeErr(r.error));
   social.blocked.delete(uid);
@@ -3478,10 +3447,9 @@ async function loadStories() {
   const seen = stSeen(), pr = MIXO.profile || {};
   const ring = (g) => (g.items.some((s) => !seen[s.id]) ? "new" : "old");
   const mine = ST.groups.findIndex((g) => g.uid === me);
-  let h = `<div class="stb" data-i="${mine}"><div class="sr ${mine >= 0 ? ring(ST.groups[mine]) : "none"}"><div class="sa" data-uid="${esc(me)}"></div><button type="button" class="stplus" data-add="1" aria-label="Add story">+</button></div></div>`;
-  ST.groups.forEach((g, i) => { if (g.uid !== me) h += `<div class="stb" data-i="${i}" aria-label="Story"><div class="sr ${ring(g)}"><div class="sa" data-uid="${esc(g.uid)}"></div></div></div>`; });
-  bar.innerHTML = h;
-  $$(".sa", bar).forEach((el) => { const g = ST.groups.find((x) => x.uid === el.dataset.uid); if (g) setAv(el, g.avatar, g.user); else setAv(el, pr.avatar_url, pr.username || "M"); });
+  let h = `<div class="stb" data-i="${mine}"><div class="sr ${mine >= 0 ? ring(ST.groups[mine]) : "none"}"><div class="sa" data-uid="${esc(me)}" data-av="${esc(pr.avatar_url || "")}"></div><button type="button" class="stplus" data-add="1" aria-label="Add story">+</button></div></div>`;
+  ST.groups.forEach((g, i) => { if (g.uid !== me) h += `<div class="stb" data-i="${i}" aria-label="Story"><div class="sr ${ring(g)}"><div class="sa" data-uid="${esc(g.uid)}" data-av="${esc(g.avatar || "")}"></div></div></div>`; });
+  keep(bar, h, () => $$(".sa", bar).forEach((el) => { const g = ST.groups.find((x) => x.uid === el.dataset.uid); if (g) setAv(el, g.avatar, g.user); else setAv(el, pr.avatar_url, pr.username || "M"); }));
   paintStoryRings();
   try {
     const lk = await sb.from("story_likes").select("story_id").eq("user_id", me);
@@ -3493,6 +3461,8 @@ async function loadStories() {
       ST.warm = ST.warm || []; ST.warmed = ST.warmed || new Set();
       ST.groups.slice(0, 2).forEach((g) => { const s = g.items.find((x) => x.kind === "video"); if (s && !ST.warmed.has(s.id || s.media_url)) { ST.warmed.add(s.id || s.media_url); const p = document.createElement("video"); p.preload = "metadata"; p.muted = true; p.src = s.media_url; ST.warm.push(p); } });
       ST.warm = ST.warm.slice(-2);
+      ST.imgw = ST.imgw || new Set(); ST.imgk = ST.imgk || [];
+      ST.groups.slice(0, 4).forEach((g) => { const sd = stSeen(), s = g.items.find((x) => x.kind !== "video" && !sd[x.id]) || g.items.find((x) => x.kind !== "video"); if (s && !ST.imgw.has(s.media_url)) { ST.imgw.add(s.media_url); const im = new Image(); im.src = s.media_url; ST.imgk.push(im); ST.imgk = ST.imgk.slice(-6); } });
     }
   } catch (e) {}
 }
@@ -3574,13 +3544,17 @@ function stShow() {
     if (withSnd) pv.crossOrigin = "anonymous"; else pv.removeAttribute("crossorigin");
     pv.muted = false; pv.src = s.media_url;
     media.appendChild(pv);
-  } else media.innerHTML = `<img src="${esc(s.media_url)}" alt="">`;
-  const v = $("#stvMedia video"), fill = $$("#stvProg i b")[ST.i];
+  } else media.innerHTML = `<img src="${esc(s.media_url)}" alt="" decoding="async" fetchpriority="high">`;
+  const v = $("#stvMedia video"), fill = $$("#stvProg i b")[ST.i], im = $("#stvMedia img");
+  ST.ready = false;   // the bar does not move until the picture is shown / the video is really playing
+  const begin = () => { if (ST.ready) return; ST.ready = true; ST.t0 = performance.now(); };
+  if (im) { if (im.complete && im.naturalWidth) begin(); else { im.onload = begin; im.onerror = () => { stFlash("Couldn't open this story."); setTimeout(() => { if (!$("#stView").classList.contains("hidden") && $("#stvMedia img") === im) stNext(); }, 900); }; } }
   if (v && withSnd) { const m = mxGet(v); m.setVols(mxClamp(s.sound_vol), mxClamp(s.video_vol, 0)); m.setSound(s.sound_url); }
   stPreload();
   ST.t0 = performance.now();
   if (v) {
     v.onended = stNext;
+    v.onplaying = begin;
     v.oncanplay = () => { if (!ST.pAt && v.paused) v.play().catch(() => {}); };
     v.onerror = () => { stFlash("Couldn't play this story."); setTimeout(() => { if (ST.v === v && !$("#stView").classList.contains("hidden")) stNext(); }, 900); };
     const go = () => v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
@@ -3588,7 +3562,7 @@ function stShow() {
     setTimeout(() => { if (v.paused && !ST.pAt && v.readyState >= 2) go(); }, 700);
   }
   const tick = () => {
-    if (ST.pAt) { ST.raf = requestAnimationFrame(tick); return; }
+    if (ST.pAt || !ST.ready) { ST.raf = requestAnimationFrame(tick); return; }
     const p = v ? (v.duration ? v.currentTime / v.duration : 0) : (performance.now() - ST.t0) / ST.dur;
     fill.style.width = Math.min(100, p * 100) + "%";
     if (!v && p >= 1) return stNext();
@@ -3773,7 +3747,10 @@ async function loadCreatorProfile(uid) {
   let r = await sb.from("profiles").select(cols + ",banner_url,link").eq("id", uid).maybeSingle();
   if (r.error) r = await sb.from("profiles").select(cols).eq("id", uid).maybeSingle();
   if (r.error || !r.data || cUid !== uid) return;
-  const p = r.data;
+  PROFS.set(uid, r.data);
+  paintCreatorProfile(r.data);
+}
+function paintCreatorProfile(p) {
   paintBanner($("#cBannerImg"), p.banner_url);
   if (p.display_name || p.username) $("#cName").textContent = p.display_name || p.username;
   if (p.username) $("#cUser").textContent = "@" + p.username;
@@ -3786,15 +3763,16 @@ async function loadCreatorPosts() {
   const g = $("#cGrid"), tab = cTab, uid = cUid;
   if (!uid || !sb) { g.innerHTML = ""; return; }
   const type = P_TYPES[tab];
-  g.innerHTML = '<div class="pempty"><i class="mx-spin"></i></div>';
+  const key = "cp:" + uid + ":" + tab, had = recall(g, key);
+  if (!had) g.innerHTML = '<div class="pempty"><i class="mx-spin"></i></div>';
   let list = [];
   try { list = await queryPosts((q) => q.eq("user_id", uid).eq("type", type).order("created_at", { ascending: false })); }
-  catch (err) { if (tab === cTab && uid === cUid) g.innerHTML = `<div class="pempty">${esc(socialErr(err))}</div>`; return; }
+  catch (err) { if (!had && tab === cTab && uid === cUid) g.innerHTML = `<div class="pempty">${esc(socialErr(err))}</div>`; return; }
   if (tab !== cTab || uid !== cUid) return;
-  if (!list.length) { g.innerHTML = `<div class="pempty">No ${{ video: "videos", topic: "topics", photo: "photos" }[type]} yet.</div>`; return; }
-  g.innerHTML = type === "video"
+  if (!list.length) { put(g, key, emptyArt(`No ${{ video: "videos", topic: "topics", photo: "photos" }[type]} yet`, "Nothing here to see yet.")); return; }
+  put(g, key, type === "video"
     ? '<div class="pgrid">' + list.map(videoTile).join("") + "</div>"
-    : '<div class="pcl pcl-p">' + list.map(postCard).join("") + "</div>";
+    : '<div class="pcl pcl-p">' + list.map(postCard).join("") + "</div>");
 }
 $$("#cTabs button").forEach((b, i) => b.addEventListener("click", () => {
   cTab = i;
@@ -3822,7 +3800,7 @@ $("#cGrid").addEventListener("click", (e) => {
 // Voice calls run on Agora. Paste your Agora App ID below (console.agora.io -> Project -> App ID).
 // Token function: deploy supabase/functions/agora-token (included) so calls stay secure. If you leave
 // App ID empty, calls fall back to the old peer-to-peer WebRTC.
-var AGORA = { appId: "", tokenFn: "agora-token" };
+var AGORA = { appId: "26c001abbb52451092b7e12134134d49", tokenFn: "agora-token" };
 // Payments: Polar checkout links (one per plan). Premium itself lives in premium_users.
 var PAY_LINKS = {
   weekly: "https://sandbox-api.polar.sh/v1/checkout-links/polar_cl_1OaBrPFlf1p9zTpa8XLvF58e6bwWp6yjISewL3SK8yA/redirect",
@@ -3870,7 +3848,7 @@ function cardOf(p) {
   return {
     int: Array.isArray(c.int) ? c.int.filter((x) => INTERESTS.some((i) => i[0] === x)).slice(0, MAX_INTERESTS) : [],
     look: LOOKING[c.look] ? c.look : "chat",
-    intro: String(c.intro || "").slice(0, 60),
+    intro: String(c.intro || "").slice(0, 100),
     frame: c.frame || "neon",
     lang: c.lang || "",
   };
@@ -3918,7 +3896,7 @@ const cxFiltCustom = () => CX.premium && !!(CX.filt.countries.length || CX.filt.
 function cxTrack() {
   const p = MIXO.profile || {}, c = cardOf(p);
   return CX.ch && CX.ch.track({ id: meId(), u: p.username || "", n: p.display_name || p.username || "", a: p.avatar_url || "", c: p.country || "", busy: call.state !== "idle",
-    p: CX.premium ? 1 : 0, i: c.int, l: c.lang || myLang(), f: c.frame, t: c.intro });
+    p: CX.premium ? 1 : 0, i: c.int, l: c.lang || myLang(), f: c.frame, t: c.intro, k: c.look });
 }
 function cxRetrack() { if (CX && CX.ch) cxTrack(); }
 
@@ -4022,7 +4000,16 @@ function cxCheckNotify() {
     text: "Tap here to connect with " + "them" + " now.",
   });
   toast("Someone is online! Check Activity.");
-  if (!CX.live) cxCloseCh();   // we were only listening in the background
+  if (!CX.live && !cxAppearOn()) cxCloseCh();   // we were only listening in the background
+}
+const cxAppearKey = () => "mixo_cx_appear_" + (meId() || "guest");
+function cxAppearOn() { try { return localStorage.getItem(cxAppearKey()) === "1"; } catch (e) { return false; } }
+function cxAppearTap() {
+  if (!sb || !MIXO.user) return toast("Log in first.");
+  const on = !cxAppearOn();
+  try { if (on) localStorage.setItem(cxAppearKey(), "1"); else localStorage.removeItem(cxAppearKey()); } catch (e) {}
+  if (on) { if (CX.ch) cxTrack(); else cxOpenCh(); }
+  cxRenderDeck();
 }
 function cxNotifyTap() {
   if (!sb || !MIXO.user) return toast("Log in first.");
@@ -4034,9 +4021,9 @@ function cxNotifyTap() {
 function cxOpenCh() {
   if (CX.ch || !sb || !MIXO.user) return;
   CX.ch = sb.channel("mixo-connect", { config: { presence: { key: meId() } } });
-  CX.ch.on("presence", { event: "sync" }, cxSync).subscribe(async (s) => { if (s === "SUBSCRIBED" && CX.live) await cxTrack(); });
+  CX.ch.on("presence", { event: "sync" }, cxSync).subscribe(async (s) => { if (s === "SUBSCRIBED" && (CX.live || cxAppearOn())) await cxTrack(); });
 }
-function cxWatch() { if (cxNotifyOn()) cxOpenCh(); }
+function cxWatch() { if (cxNotifyOn() || cxAppearOn()) cxOpenCh(); }
 function cxCloseCh() {
   if (CX.ch && sb) { try { sb.removeChannel(CX.ch); } catch (e) {} }
   CX.ch = null; CX.all = []; CX.pool = [];
@@ -4055,19 +4042,204 @@ function cxDeckSync() {
   CX.deck = deck;
   if (!same || !$("#cxDeck").children.length) cxRenderDeck();
 }
+// ---------- star rating (accurate to the hundredth: 4.9 fills 90% of the 5th star) ----------
+var RT = { map: new Map(), pend: new Set() };
+var STAR_PATH = "M12 2.6l2.9 6.2 6.8.8-5 4.7 1.3 6.7L12 17.6 6 21l1.3-6.7-5-4.7 6.8-.8z";
+function ratingOf(id) {
+  if (id === "me-preview" || (MIXO.user && id === meId())) { const p = MIXO.profile || {}; return { a: +p.rating_avg || 0, n: +p.rating_count || 0 }; }
+  return RT.map.get(id) || { a: 0, n: 0 };
+}
+function starHTML(avg) {
+  const v = Math.max(0, Math.min(5, +avg || 0));
+  const S = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + STAR_PATH + '"/></svg>';
+  let h = "";
+  for (let i = 0; i < 5; i++) {
+    const f = Math.max(0, Math.min(1, v - i));
+    h += '<span class="st"><span class="st-b">' + S + '</span><span class="st-f" style="width:' + (f * 100).toFixed(1) + '%">' + S + "</span></span>";
+  }
+  return '<span class="stars" role="img" aria-label="' + v.toFixed(1) + ' out of 5">' + h + "</span>";
+}
+async function rtLoad(ids) {
+  if (!sb || !MIXO.user) return;
+  const now = Date.now();
+  const need = [...new Set(ids)].filter((id) => id && id !== "me-preview" && id !== meId() && !RT.pend.has(id) && !(RT.map.has(id) && now - RT.map.get(id).t < 60000));
+  if (!need.length) return;
+  need.forEach((id) => RT.pend.add(id));
+  try {
+    const r = await sb.from("profiles").select("id,rating_avg,rating_count").in("id", need);
+    if (!r.error) (r.data || []).forEach((row) => RT.map.set(row.id, { a: +row.rating_avg || 0, n: +row.rating_count || 0, t: Date.now() }));
+  } catch (e) {}
+  need.forEach((id) => { if (!RT.map.has(id)) RT.map.set(id, { a: 0, n: 0, t: Date.now() }); RT.pend.delete(id); });
+  rtPaint();
+}
+function rtPaint() {
+  $$("#cxDeck .pc-rate").forEach((el) => { el.innerHTML = starHTML(ratingOf(el.dataset.rid).a); });
+  const pd = $("#pdSheet");
+  if (pd && !pd.classList.contains("hidden") && pd.dataset.uid) pdRating(pd.dataset.uid);
+}
+
+// the little arrow only shows when the bio is too long for the card
+var PC_ARROW_ALWAYS = true;
+function pcMore(root) {
+  (root || document).querySelectorAll(".pc2").forEach((c) => {
+    const t = c.querySelector(".pc-intro"), u = c.querySelector(".pc-up");
+    if (!t || !u) return;
+    let over;
+    if (PC_ARROW_ALWAYS) over = true;
+    else if (t.offsetParent !== null && t.clientHeight) over = t.scrollHeight > t.clientHeight + 1;
+    else over = (t.textContent || "").length > 52;     // card not on screen yet: guess by length
+    u.classList.toggle("hidden", !over);
+  });
+}
+
 function personCard(m, idx) {
-  const earth = !m.c || m.c === "Earth" || m.c === "None";
   const passed = CX.passed.has(m.id);
-  return `<article class="pc${passed ? " passed" : ""}" data-id="${esc(m.id)}" data-i="${idx}">
-    <button type="button" class="pc-up" data-a="more" aria-label="More info">${svgI("up")}</button>
+  const r = ratingOf(m.id);
+  const name = esc(m.n || m.u || "User");
+  return `<article class="pc pc2${passed ? " passed" : ""}" data-id="${esc(m.id)}" data-i="${idx}">
+    <button type="button" class="pc-up" data-a="more" aria-label="Full profile">${svgI("up")}</button>
     <div class="pc-pic cx-ring fr" data-frame="${esc(m.f || "neon")}"><span class="cx-av">${m.a ? `<img src="${esc(m.a)}" alt="">` : esc((m.n || "?")[0].toUpperCase())}</span></div>
     <div class="pc-body">
-      <div class="pc-name"><span>${esc(m.n || m.u || "User")}</span>${m.p ? crownHTML("in") : ""}</div>
-      ${earth ? "" : `<div class="pc-loc">${svgI("pin")}<span>${esc(m.c)}</span></div>`}
-      <div class="pc-chips">${(m.i || []).map(intChip).join("")}</div>
-      <p class="pc-intro">${m.t ? "\u201c" + esc(m.t) + "\u201d" : ""}</p>
+      <div class="pc-name"><span>${name}</span>${m.p ? crownHTML("in") : ""}</div>
+      <div class="pc-rate" data-rid="${esc(m.id)}">${starHTML(r.a)}</div>
+      <i class="pc-line"></i>
+      <p class="pc-intro">${m.t ? esc(m.t) : ""}</p>
     </div>
     <button type="button" class="pc-call" data-a="call">${cxCallLabel(m)}</button></article>`;
+}
+
+// ---------- FULL PROFILE: opens from the arrow on a card ----------
+var PD_ICO = {
+  pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6.5-5.8-6.5-11a6.5 6.5 0 0 1 13 0c0 5.2-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>',
+  lang: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6h9M8 4v2M5.5 6c.5 4 3.5 7 6.5 8.5M11 6c-.5 3-3 6-6.5 8M12.5 20l4-9 4 9M14 17h5"/></svg>',
+  heart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-8-4.8-8-10.2A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 8 2.8C20 15.2 12 20 12 20z"/></svg>',
+  crown: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 8 12.5l4-7 4 7 4.5-4-1.8 10H5.3z"/><path d="M5.6 21h12.8"/></svg>',
+  chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4.5 3.5V17H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg>',
+  down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+};
+var pdCur = null;
+function pdEnsure() {
+  let pd = $("#pdSheet");
+  if (pd) return pd;
+  pd = document.createElement("div");
+  pd.id = "pdSheet"; pd.className = "pd hidden"; pd.setAttribute("role", "dialog"); pd.setAttribute("aria-modal", "true");
+  pd.innerHTML = '<div class="pd-aur"><i></i><i></i></div><div class="pd-panel"><div class="pd-in" id="pdIn"></div></div>';
+  document.body.appendChild(pd);
+  pd.addEventListener("click", async (e) => {
+    if (e.target.closest(".pd-x") || e.target === pd) return pdClose();
+    const m = pdCur;
+    if (!m) return;
+    if (e.target.closest(".pd-msg")) {
+      pdClose();
+      return openChat({ id: m.id, username: m.u || "", display_name: m.n || "", avatar_url: m.a || "" });
+    }
+    if (e.target.closest(".pd-req")) {
+      pdClose();
+      const b = document.querySelector('#cxDeck .pc[data-id="' + (window.CSS && CSS.escape ? CSS.escape(m.id) : m.id) + '"] .pc-call');
+      if (b) b.click();
+    }
+  });
+  return pd;
+}
+function pdClose() {
+  const pd = $("#pdSheet");
+  if (!pd) return;
+  pd.classList.remove("in");
+  setTimeout(() => { if (!pd.classList.contains("in")) pd.classList.add("hidden"); }, 260);
+}
+function pdRating(uid) {
+  const box = $("#pdRate");
+  if (!box || !pdCur) return;
+  const r = ratingOf(uid);
+  box.innerHTML = `<div class="pd-rnum">${r.n ? r.a.toFixed(1) : "New"}</div><div class="pd-rmid">${starHTML(r.a)}<span>${r.n ? fmt(r.n) + (r.n === 1 ? " rating" : " ratings") : "No ratings yet"}</span></div>`;
+}
+function pdOpen(m) {
+  if (!m) return;
+  const pd = pdEnsure();
+  pdCur = m;
+  pd.dataset.uid = m.id;
+  const mine = m.id === "me-preview" || (MIXO.user && m.id === meId());
+  const earth = !m.c || m.c === "Earth" || m.c === "None";
+  const tiles = [];
+  if (!earth) tiles.push(["pin", "Country", esc(m.c)]);
+  if (m.l) tiles.push(["lang", "Language", esc(langName(m.l))]);
+  if (m.k && LOOKING[m.k]) tiles.push(["heart", "Here for", esc(LOOKING[m.k])]);
+  if (m.p) tiles.push(["crown", "Member", "Premium"]);
+  const ints = (m.i || []).map(intChip).join("");
+  let n = 0;
+  const a = () => ` pd-a" style="--i:${n++}`;
+  pd.querySelector("#pdIn").innerHTML =
+    `<button type="button" class="pd-x" aria-label="Close">${PD_ICO.down}</button>
+    <div class="pd-hero">
+      <div class="pd-pic cx-ring fr" data-frame="${esc(m.f || "neon")}"><span class="cx-av">${m.a ? `<img src="${esc(m.a)}" alt="">` : esc((m.n || "?")[0].toUpperCase())}</span></div>
+      <h2 class="pd-name${a()}"><span>${esc(m.n || m.u || "User")}</span>${m.p ? crownHTML("in") : ""}</h2>
+      ${m.u ? `<p class="pd-user${a()}">@${esc(m.u)}</p>` : ""}
+    </div>
+    <div class="pd-rate${a()}" id="pdRate"></div>
+    ${m.t ? `<blockquote class="pd-bio${a()}">${esc(m.t)}</blockquote>` : ""}
+    ${tiles.length ? `<div class="pd-tiles${tiles.length === 1 ? " one" : ""}">${tiles.map((t) => `<div class="pd-tile${a()}"><span class="pd-ti">${PD_ICO[t[0]]}</span><span class="pd-tt"><em>${t[1]}</em><b>${t[2]}</b></span></div>`).join("")}</div>` : ""}
+    ${ints ? `<div class="pd-sec${a()}"><h4>Interests</h4><div class="pd-chips">${ints}</div></div>` : ""}
+    ${mine ? "" : `<div class="pd-act${a()}"><button type="button" class="pd-msg">${PD_ICO.chat}<span>Message</span></button><button type="button" class="pd-req"><span>REQUEST</span></button></div>`}`;
+  paintFrame(pd.querySelector(".pd-pic"), m.f, !!m.p);
+  pdRating(m.id);
+  if (!mine) rtLoad([m.id]);
+  pd.querySelector(".pd-panel").scrollTop = 0;
+  pd.classList.remove("hidden");
+  void pd.offsetWidth;
+  pd.classList.add("in");
+}
+
+// ---------- RATE A CALL (after a call that really happened) ----------
+var RATE_WORDS = ["", "Poor", "Not great", "Okay", "Good", "Amazing"];
+function rateEnsure() {
+  let s = $("#rtSheet");
+  if (s) return s;
+  s = document.createElement("div");
+  s.id = "rtSheet"; s.className = "rt hidden";
+  s.innerHTML = '<div class="rt-card"><div class="rt-av cx-ring fr" data-frame="neon"><span class="cx-av" id="rtAv"></span></div>' +
+    '<h3 id="rtTitle">How was your call?</h3><p id="rtWord" class="rt-word">Tap a star</p>' +
+    '<div class="rt-stars" id="rtStars">' + [1, 2, 3, 4, 5].map((i) => '<button type="button" data-s="' + i + '" aria-label="' + i + ' star"><svg viewBox="0 0 24 24"><path d="' + STAR_PATH + '"/></svg></button>').join("") + "</div>" +
+    '<button type="button" class="rt-go" id="rtGo" disabled>SEND RATING</button><button type="button" class="rt-skip" id="rtSkip">Skip</button></div>';
+  document.body.appendChild(s);
+  const paint = (v) => {
+    $$("#rtStars button", s).forEach((b) => b.classList.toggle("on", +b.dataset.s <= v));
+    $("#rtWord").textContent = v ? RATE_WORDS[v] : "Tap a star";
+  };
+  s._v = 0;
+  $("#rtStars", s).addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    s._v = +b.dataset.s; paint(s._v); $("#rtGo").disabled = false;
+  });
+  const close = () => { s.classList.remove("in"); setTimeout(() => s.classList.add("hidden"), 220); };
+  $("#rtSkip").onclick = close;
+  $("#rtGo").onclick = async () => {
+    if (!s._v || !s._peer || !sb || !MIXO.user) return close();
+    const btn = $("#rtGo"); btn.disabled = true;
+    try {
+      const r = await sb.from("call_ratings").insert({ call_id: String(s._call || ""), rater_id: meId(), ratee_id: s._peer, stars: s._v });
+      if (r.error) throw r.error;
+      RT.map.delete(s._peer);
+      toast("Thanks for rating!");
+    } catch (err) {
+      toast(err && err.code === "23505" ? "You already rated this call." : "Couldn't send your rating. Try again later.");
+    }
+    close();
+  };
+  return s;
+}
+async function rateOpen(peerId, callId) {
+  if (!sb || !MIXO.user || !peerId || peerId === meId()) return;
+  const s = rateEnsure();
+  let prof = {};
+  try { const r = await sb.from("profiles").select("id,username,display_name,avatar_url").eq("id", peerId).maybeSingle(); if (r.data) prof = r.data; } catch (e) {}
+  s._peer = peerId; s._call = callId; s._v = 0;
+  $("#rtTitle").textContent = "How was your call with " + (prof.display_name || prof.username || "them") + "?";
+  const av = $("#rtAv");
+  av.innerHTML = prof.avatar_url ? '<img alt="" src="' + esc(prof.avatar_url) + '">' : esc(((prof.display_name || prof.username || "?")[0] || "?").toUpperCase());
+  $$("#rtStars button", s).forEach((b) => b.classList.remove("on"));
+  $("#rtWord").textContent = "Tap a star";
+  $("#rtGo").disabled = true;
+  s.classList.remove("hidden"); void s.offsetWidth; s.classList.add("in");
 }
 // "NO ONE IS ONLINE" card: people icon, title in the middle of the card, Notify me button at the bottom
 function emptyCard() {
@@ -4105,7 +4277,11 @@ function cxRenderDeck() {
     : emptyCard();
   CX.deck.forEach((m, i) => { const el = box.children[i]; if (el) { const r = el.querySelector(".cx-ring"); paintFrame(r, m.f, !!m.p); } });
   box.scrollLeft = keep;
+  pcMore(box);
+  rtLoad(CX.deck.map((m) => m.id));
 }
+try { if (window.ResizeObserver && $("#cxDeck")) new ResizeObserver(() => pcMore($("#cxDeck"))).observe($("#cxDeck")); } catch (e) {}
+try { if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => pcMore(document)); } catch (e) {}
 // people you swipe past become "passed". Swiping back to one opens Premium.
 function cxDeckIndex() {
   const box = $("#cxDeck");
@@ -4139,7 +4315,7 @@ function cxDeckScrolled() {
 async function cxDeckClick(e) {
   const card = e.target.closest(".pc");
   if (!card) return;
-  if (e.target.closest('[data-a="more"]')) return card.classList.toggle("open");
+  if (e.target.closest('[data-a="more"]')) { const mm = CX.deck.find((x) => x.id === card.dataset.id); return mm && pdOpen(mm); }
   if (e.target.closest('[data-a="notify"]')) return cxNotifyTap();
   const b = e.target.closest('[data-a="call"]');
   if (!b) return;
@@ -4187,7 +4363,8 @@ function connectLeave() {
   CX.next = false;
   if (CX.state === "searching") { CX.state = "idle"; cxPaintStart(); }
   CX.live = false;
-  if (CX.ch && cxNotifyOn()) { try { CX.ch.untrack(); } catch (e) {} }   // stop showing up as online, keep listening for Notify me
+  if (CX.ch && cxAppearOn()) { /* "Show my profile" is on: stay visible */ }
+  else if (CX.ch && cxNotifyOn()) { try { CX.ch.untrack(); } catch (e) {} }   // stop showing up as online, keep listening for Notify me
   else cxCloseCh();
   CX.all = []; CX.pool = []; CX.deck = []; CX.passed = new Set(); CX.far = 0;
 }
@@ -4394,14 +4571,16 @@ async function openViewers() {
   if (!MIXO.user) return toast("Log in to see your viewers.");
   if (!CX.premium) return openPlans("views");
   const body = $("#viewersBody");
-  body.innerHTML = '<p class="hint"><i class="mx-spin"></i></p>';
+  const had = recall(body, "views");
+  if (!had) body.innerHTML = '<p class="hint"><i class="mx-spin"></i></p>';
   $("#viewersSheet").classList.remove("hidden");
   const r = await sb.rpc("my_card_viewers");
-  if (r.error) { body.innerHTML = `<p class="hint">${esc(/does not exist|schema cache|could not find/i.test(r.error.message || "") ? "Run mixo_connect2.sql in Supabase first." : niceError(r.error.message))}</p>`; return; }
-  viewers = r.data || [];
-  body.innerHTML = viewers.length ? viewers.map((v, i) => `<button type="button" class="lrow" data-i="${i}"><div class="lav"></div><div class="ltx"><b>${esc(v.display_name || v.username)}</b><span>@${esc(v.username)} &middot; ${agoTxt(v.viewed_at)}</span></div></button>`).join("")
+  if (r.error) { if (!had) body.innerHTML = `<p class="hint">${esc(/does not exist|schema cache|could not find/i.test(r.error.message || "") ? "Run mixo_connect2.sql in Supabase first." : niceError(r.error.message))}</p>`; return; }
+  const list = r.data || [];
+  viewers = list;
+  const html = list.length ? viewers.map((v, i) => `<button type="button" class="lrow" data-i="${i}"><div class="lav" data-av="${esc(v.avatar_url || "")}"></div><div class="ltx"><b>${esc(v.display_name || v.username)}</b><span>@${esc(v.username)} &middot; ${agoTxt(v.viewed_at)}</span></div></button>`).join("")
     : '<p class="hint">No views yet.<br>They show up when someone meets you.</p>';
-  $$("#viewersBody .lav").forEach((el, i) => setAv(el, viewers[i].avatar_url, viewers[i].username));
+  put(body, "views", html, () => { viewers = list; $$("#viewersBody .lav").forEach((el, i) => setAv(el, list[i].avatar_url, list[i].username)); });
 }
 $("#viewersSheet").addEventListener("click", (e) => {
   if (e.target.id === "viewersSheet") return $("#viewersSheet").classList.add("hidden");
@@ -4505,7 +4684,7 @@ function openCard() {
   if (!CX.premium && (FRAMES.find((f) => f.id === CD.frame) || {}).premium) CD.frame = "neon";
   $("#cdName").value = p.display_name || "";
   $("#cdIntro").value = c.intro;
-  $("#cdIntroN").textContent = c.intro.length + "/60";
+  $("#cdIntroN").textContent = c.intro.length + "/100";
   $("#cdViewN").textContent = fmt(CX.views || 0);
   const sel = $("#cdLang");
   sel.innerHTML = LANG_CODES.map((l) => `<option value="${l}">${esc(langName(l))}</option>`).join("");
@@ -4518,6 +4697,67 @@ function openCard() {
 }
 function closeCard() { $("#cardSheet").classList.add("hidden"); }
 $("#cxRing").onclick = openCard;
+
+// ---------- VIEW CARD: your card exactly the way other people see it ----------
+try { (function () {
+  const sheet = $("#cardSheet");
+  const EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3.2"/></svg>';
+  const tab = document.createElement("button");
+  tab.type = "button"; tab.id = "cdViewTab"; tab.className = "cd-viewtab";
+  tab.innerHTML = '<span class="vt-eye">' + EYE + '</span><b>View card</b><svg class="vt-ch" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>';
+  sheet.appendChild(tab);
+  const pv = document.createElement("div");
+  pv.id = "cardPv"; pv.className = "cvw hidden";
+  pv.innerHTML = '<div class="cvw-aur"><i></i><i></i><i></i></div><div class="cvw-sp"><i></i><i></i><i></i><i></i><i></i><i></i></div>' +
+    '<header class="cvw-top"><button type="button" class="cvw-x" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>' +
+    '</header>' +
+    '<div class="cvw-stage"><div class="cvw-ring"></div><div class="cvw-tilt" id="cvwTilt"><div class="cx-deck cvw-deck" id="cvwDeck"></div><span class="cvw-shine"></span></div></div>' +
+    '<div class="cvw-ap"><button type="button" class="cvw-row" id="cvwRow" role="switch" aria-checked="false"><span class="cvw-ic"><svg class="x feet"><use href="#x-feet"/></svg></span><b>Show my profile</b><span class="cvw-sw"><i></i></span></button>' +
+    '<button type="button" class="cvw-q" id="cvwQ" aria-label="What is this?" aria-expanded="false">?</button>' +
+    '<div class="cvw-info" id="cvwInfo"><div class="cvw-in"><h4><span></span>How it works</h4><p><i class="on"></i><span><b>On</b> People in Connect can see your card, even when you are on another page of the app.</span></p><p><i></i><span><b>Off</b> They see your card only while you are on Connect.</span></p></div></div></div>' +
+    '';
+  document.body.appendChild(pv);
+
+  const model = () => {
+    const p = MIXO.profile || {}, real = p.real_country;
+    const fr = (FRAMES.find((f) => f.id === CD.frame) || {}).premium && !CX.premium ? "neon" : CD.frame;
+    return { id: "me-preview", n: $("#cdName").value.trim() || p.display_name || p.username || "You", u: p.username || "", a: p.avatar_url || "",
+      c: CD.country === "none" || !real ? "None" : real, i: CD.int.slice(), t: $("#cdIntro").value.trim().slice(0, 100), f: fr, p: CX.premium ? 1 : 0, l: $("#cdLang").value, k: CD.look };
+  };
+  const render = () => {
+    const m = model(), deck = $("#cvwDeck");
+    deck.innerHTML = personCard(m, 0);
+    const c = deck.firstElementChild;
+    paintFrame(c.querySelector(".cx-ring"), m.f, !!m.p);
+    const call = c.querySelector(".pc-call"); if (call) call.innerHTML = "REQUEST";
+    c.classList.remove("passed");
+  };
+  const place = () => {
+    const panel = $("#cardForm");
+    if (!panel || sheet.classList.contains("hidden")) return;
+    tab.style.bottom = Math.min(panel.offsetHeight - 1, Math.max(80, window.innerHeight - 100)) + "px";
+  };
+  if (window.ResizeObserver) new ResizeObserver(place).observe($("#cardForm"));
+  new MutationObserver(() => { requestAnimationFrame(place); }).observe(sheet, { attributes: true, attributeFilter: ["class"] });
+  window.addEventListener("resize", place);
+  const row = $("#cvwRow", pv), qb = $("#cvwQ", pv), info = $("#cvwInfo", pv);
+  const paintAp = () => { const on = cxAppearOn(); row.classList.toggle("on", on); row.setAttribute("aria-checked", on ? "true" : "false"); };
+  row.onclick = () => { cxAppearTap(); paintAp(); };
+  qb.onclick = () => { const o = info.classList.toggle("open"); qb.classList.toggle("on", o); qb.setAttribute("aria-expanded", o ? "true" : "false"); };
+  tab.onclick = () => { render(); paintAp(); info.classList.remove("open"); qb.classList.remove("on"); pv.classList.remove("hidden"); void pv.offsetWidth; pv.classList.add("in"); pcMore(pv); };
+  const close = () => { pv.classList.remove("in"); setTimeout(() => pv.classList.add("hidden"), 220); };
+  $(".cvw-x", pv).onclick = close;
+  pv.addEventListener("click", (e) => {
+    const up = e.target.closest(".pc-up");
+    if (up) pdOpen(model());
+  });
+  // the card leans a little where you touch it
+  const tilt = $("#cvwTilt");
+  const lean = (e) => { const r = tilt.getBoundingClientRect(), x = ((e.clientX - r.left) / r.width - .5), y = ((e.clientY - r.top) / r.height - .5); tilt.style.transform = "perspective(900px) rotateY(" + (x * 14).toFixed(1) + "deg) rotateX(" + (-y * 12).toFixed(1) + "deg)"; };
+  tilt.addEventListener("pointermove", lean);
+  tilt.addEventListener("pointerdown", lean);
+  ["pointerup", "pointercancel", "pointerleave"].forEach((n) => tilt.addEventListener(n, () => { tilt.style.transform = ""; }));
+})(); } catch (e) {}
 $("#cdTabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) cdTab(b.dataset.t); });
 $("#cdCancel").onclick = closeCard;
 $("#cardSheet").addEventListener("click", (e) => { if (e.target.id === "cardSheet") closeCard(); });
@@ -4532,7 +4772,7 @@ $("#cdInts").addEventListener("click", (e) => {
   else CD.int.push(k);
   cdPaintChips();
 });
-$("#cdIntro").addEventListener("input", (e) => { $("#cdIntroN").textContent = e.target.value.length + "/60"; });
+$("#cdIntro").addEventListener("input", (e) => { $("#cdIntroN").textContent = e.target.value.length + "/100"; });
 $("#cdFrames").addEventListener("click", (e) => {
   const b = e.target.closest(".fb");
   if (!b) return;
@@ -4563,7 +4803,7 @@ $("#cardForm").addEventListener("submit", async (e) => {
   btn.disabled = true; msg.textContent = "Saving...";
   try {
     const frame = (FRAMES.find((f) => f.id === CD.frame) || {}).premium && !CX.premium ? "neon" : CD.frame;
-    const card = { int: CD.int, look: CD.look, intro: $("#cdIntro").value.trim().slice(0, 60), frame, lang: $("#cdLang").value };
+    const card = { int: CD.int, look: CD.look, intro: $("#cdIntro").value.trim().slice(0, 100), frame, lang: $("#cdLang").value };
     const upd = { display_name, connect_card: card };
     const real = (MIXO.profile || {}).real_country;
     if (CD.country === "none") upd.country = "None"; else if (real) upd.country = real;
@@ -5323,12 +5563,11 @@ function trFresh(el) {
   // ---------- 2. Loading overlay for login / sign up ----------
   const lo = document.createElement("div");
   lo.id = "authLoad"; lo.className = "hidden";
-  lo.innerHTML = '<div class="al-box"><i class="al-spin"></i><b id="alTxt">Signing you in...</b><small>Just a moment</small></div>';
+  lo.innerHTML = '<div class="al-box"><i class="al-spin"></i></div>';
   document.body.appendChild(lo);
   const _handleAuth = handleAuth;
   handleAuth = async function (id, form) {
-    const msg = { login: "Signing you in...", signup: "Creating your account...", forgot: "Sending reset link..." }[id] || "Please wait...";
-    $("#alTxt").textContent = msg; lo.classList.remove("hidden");
+    lo.classList.remove("hidden");
     const b = $(".btn", form); if (b) b.classList.add("busy");
     try { await _handleAuth(id, form); } finally { lo.classList.add("hidden"); if (b) b.classList.remove("busy"); }
   };
@@ -5459,7 +5698,7 @@ function trFresh(el) {
   }, "trash", "space");
 
   // ---------- 5. Blocked accounts ----------
-  const blkEmpty = '<div class="blk-empty"><i>' + ic("i-shield", "x") + '</i><b>No blocked accounts</b><p>People you block can\'t find your profile, follow you or message you.</p></div>';
+  const blkEmpty = '<div class="blk-empty"><i>' + ic("i-shield", "x") + '</i><b>No blocked accounts</b></div>';
   const blkBody = $("#blkBody");
   new MutationObserver(() => {
     const h = blkBody.querySelector("p.hint");
@@ -5467,16 +5706,16 @@ function trFresh(el) {
   }).observe(blkBody, { childList: true });
   $("#setBlocked").onclick = async () => {
     $("#setSheet").classList.add("hidden");
-    blkBody.innerHTML = '<div class="blk-load"><i class="al-spin"></i></div>';
+    const had = recall(blkBody, "blk");
+    if (!had) blkBody.innerHTML = '<div class="blk-load"><i class="al-spin"></i></div>';
     $("#blkSheet").classList.remove("hidden");
     const r = await sb.from("blocks").select("blocked_id").eq("blocker_id", meId());
-    if (r.error) { blkBody.innerHTML = `<p class="hint">${esc(safeErr(r.error))}</p>`; return; }
+    if (r.error) { if (!had) blkBody.innerHTML = `<p class="hint">${esc(safeErr(r.error))}</p>`; return; }
     const ids = r.data.map((x) => x.blocked_id);
-    if (!ids.length) { blkBody.innerHTML = blkEmpty; return; }
+    if (!ids.length) { put(blkBody, "blk", blkEmpty); return; }
     const pr = await sb.from("profiles").select("id,username,display_name,avatar_url").in("id", ids);
     const list = pr.data || [];
-    blkBody.innerHTML = `<p class="blk-count">${list.length} blocked</p>` + list.map((p) => `<div class="lrow blk-row"><div class="lav"></div><div class="ltx"><b>${esc(p.display_name || p.username)}</b><span>@${esc(p.username)}</span></div><button type="button" class="blk-un" data-u="${esc(p.id)}" data-n="${esc(p.username)}">Unblock</button></div>`).join("");
-    $$("#blkBody .lav").forEach((el, i) => setAv(el, list[i].avatar_url, list[i].username));
+    put(blkBody, "blk", `<p class="blk-count">${list.length} blocked</p>` + list.map((p) => `<div class="lrow blk-row"><div class="lav" data-av="${esc(p.avatar_url || "")}"></div><div class="ltx"><b>${esc(p.display_name || p.username)}</b><span>@${esc(p.username)}</span></div><button type="button" class="blk-un" data-u="${esc(p.id)}" data-n="${esc(p.username)}">Unblock</button></div>`).join(""), () => $$("#blkBody .lav").forEach((el, i) => setAv(el, list[i].avatar_url, list[i].username)));
   };
   const _priv = PG.privacy;
   PG.privacy = function () {
@@ -5494,7 +5733,7 @@ function trFresh(el) {
     const t = [...$$("#pTabs button")].findIndex((b) => b.classList.contains("on"));
     const [icn, word] = EMP[t < 0 ? 0 : t];
     e.dataset.done = 1; e.classList.add("emp2");
-    e.innerHTML = `<i>${ic(icn, "x")}</i><b>You haven't posted anything yet</b><span>${t === 3 ? "Posts you save will show up here." : "Your " + word + " will show up here."}</span>`;
+    e.innerHTML = `<i>${ic(icn, "x")}</i><b>You haven't posted anything yet</b>`;
     if (t === 3) e.querySelector("b").textContent = "Nothing saved yet";
   };
   new MutationObserver(fixEmpty).observe($("#pGrid"), { childList: true });
@@ -5526,7 +5765,7 @@ function trFresh(el) {
         rows = r.data.map((x) => ({ p: m.get(x.viewer_id), at: x.created_at })).filter((x) => x.p);
       }
     } catch (e) {}
-    if (!rows.length) { body.innerHTML = '<div class="blk-empty"><i>' + ic("i-eye", "x") + '</i><b>No profile views yet</b><p>When people open your profile, they\'ll show up here.</p></div>'; return; }
+    if (!rows.length) { body.innerHTML = '<div class="blk-empty"><i>' + ic("i-eye", "x") + '</i><b>No profile views yet</b></div>'; return; }
     body.innerHTML = rows.map((x) => `<div class="lrow blk-row" data-uid="${esc(x.p.id)}"><div class="lav"></div><div class="ltx"><b>${esc(x.p.display_name || x.p.username)}</b><span>@${esc(x.p.username)} &middot; ${agoTxt(x.at)}</span></div></div>`).join("");
     $$("#pvBody .lav").forEach((el, i) => setAv(el, rows[i].p.avatar_url, rows[i].p.username));
   };
@@ -5562,36 +5801,44 @@ function trFresh(el) {
     (typeof videos !== "undefined" ? videos : []).forEach((v) => { const t = (v.caption || v.text || ""); (t.match(/#[\p{L}\p{N}_]+/gu) || []).forEach((h) => out.set(h.toLowerCase(), (out.get(h.toLowerCase()) || 0) + 1)); });
     return out;
   };
-  const defaults = ["#funny", "#dance", "#music", "#gaming", "#travel", "#food", "#fitness", "#anime", "#comedy", "#football"];
+  const defaults = ["funny", "dance", "music", "gaming", "travel", "food", "fitness", "anime", "comedy", "football"];
+  const wordPool = () => {
+    const m = new Map();
+    (typeof videos !== "undefined" ? videos : []).forEach((v) => { ((v.caption || v.text || "").match(/[\p{L}\p{N}_]{3,}/gu) || []).forEach((w) => { w = w.toLowerCase(); m.set(w, (m.get(w) || 0) + 1); }); });
+    return m;
+  };
   const suggestFor = (q) => {
-    const ql = q.toLowerCase().replace(/^#/, "");
-    const tags = [...pool().keys()].concat(defaults, Object.keys(INT).map((k) => "#" + k));
+    const ql = q.toLowerCase().replace(/^[#@]/, "");
+    const wp = wordPool();
+    const words = [...wp.keys()].sort((a, b) => wp.get(b) - wp.get(a)).concat(defaults, Object.keys(INT));
     const names = (typeof videos !== "undefined" ? videos : []).map((v) => v.user && "@" + v.user).filter(Boolean);
-    const all = [...new Set([...tags, ...names])];
-    const hit = all.filter((s) => s.replace(/^[#@]/, "").includes(ql));
+    const all = [...new Set([...words, ...names])];
+    const hit = all.filter((s) => s.replace(/^@/, "").includes(ql)).sort((a, b) => (b.replace(/^@/, "").startsWith(ql) ? 1 : 0) - (a.replace(/^@/, "").startsWith(ql) ? 1 : 0));
     return [q, ...hit.filter((s) => s.toLowerCase() !== q.toLowerCase())].slice(0, 8);
   };
   const hl = (s, q) => { const i = s.toLowerCase().indexOf(q.toLowerCase().replace(/^[#@]/, "")); const k = q.replace(/^[#@]/, "").length; return i < 0 || !k ? esc(s) : esc(s.slice(0, i)) + "<b>" + esc(s.slice(i, i + k)) + "</b>" + esc(s.slice(i + k)); };
   const home = () => {
     tabs.classList.add("hidden");
-    const rs = RS(), ints = getInts().map((k) => "#" + k);
-    const trend = [...pool().entries()].sort((a, b) => b[1] - a[1]).map((x) => x[0]);
+    const rs = RS(), ints = getInts().map((k) => String(k));
+    const wp = wordPool(), trend = [...wp.entries()].filter((x) => x[1] > 1).sort((a, b) => b[1] - a[1]).map((x) => x[0]);
     const sug = [...new Set([...trend, ...ints, ...defaults])].slice(0, 8);
     body.innerHTML = (rs.length ? `<div class="sr-h"><b>Recent searches</b><button type="button" data-clr="1">Clear all</button></div>${rs.map((q) => `<div class="sr-row" data-q="${esc(q)}">${ic("i-clock")}<span>${esc(q)}</span><button type="button" data-rm="${esc(q)}" aria-label="Remove">${ic("i-x")}</button></div>`).join("")}` : "") +
       `<div class="sr-h"><b>Suggested for you</b></div><div class="sr-chips">${sug.map((s) => `<button type="button" data-q="${esc(s)}">${esc(s)}</button>`).join("")}</div>`;
   };
   const typing = (q) => { tabs.classList.add("hidden"); body.innerHTML = suggestFor(q).map((s) => `<div class="sr-row" data-q="${esc(s)}">${ic("i-search")}<span>${hl(s, q)}</span></div>`).join(""); };
-  const tile = (p) => {
+  const tile = (p, rank) => {
     const t = p.type;
     const inner = t === "video" ? `<video src="${esc(p.img)}#t=0.1" muted playsinline preload="metadata"></video>` : t === "photo" ? `<img src="${esc(p.img)}" alt="" loading="lazy">` : `<p>${esc((p.text || "").slice(0, 90))}</p>`;
-    return `<div class="sr-t ${t}" data-id="${esc(p.id)}">${inner}</div>`;
+    const extra = rank ? `<span class="sr-rk">${rank}</span><span class="sr-vw">${icon("play")}${fmt(p.views || 0)}</span>` : "";
+    return `<div class="sr-t ${t}" data-id="${esc(p.id)}">${inner}${extra}</div>`;
   };
-  const empty = (m, i = "i-search") => `<div class="blk-empty"><i>${ic(i, "x")}</i><b>${m}</b><p>Try another word or hashtag.</p></div>`;
+  const empty = (m, sub) => emptyArt(m, sub || "Try a different word.");
   const esq = (s) => s.replace(/[%,()*\\]/g, " ").trim();
   async function run(q) {
     cur = q; const term = esq(q.replace(/^[#@]/, ""));
     inp.value = q; $(".sr-x", sr).classList.remove("hidden"); tabs.classList.remove("hidden");
-    body.innerHTML = '<div class="blk-load"><i class="al-spin"></i></div>';
+    const key = "sr:" + tab + ":" + q, had = recall(body, key);
+    if (!had) body.innerHTML = '<div class="blk-load"><i class="al-spin"></i></div>';
     const name = TABS[tab], like = "%" + term + "%";
     const posts = async (type) => (await queryPosts((x) => { let y = x.ilike("caption", like); if (type) y = y.eq("type", type); return y.order("created_at", { ascending: false }).limit(36); }));
     try {
@@ -5599,29 +5846,58 @@ function trFresh(el) {
       if (name === "Accounts") {
         const r = await sb.from("profiles").select("id,username,display_name,avatar_url").or(`username.ilike.${like},display_name.ilike.${like}`).limit(30);
         const l = (r.data || []).filter((p) => !(social.blocked && social.blocked.has(p.id)));
-        h = l.length ? l.map((p) => `<div class="lrow blk-row" data-uid="${esc(p.id)}"><div class="lav"></div><div class="ltx"><b>${esc(p.display_name || p.username)}</b><span>@${esc(p.username)}</span></div></div>`).join("") : empty("No accounts found", "i-user");
-        body.innerHTML = h; $$("#srBody .lav").forEach((el, i) => setAv(el, l[i].avatar_url, l[i].username)); return;
+        h = l.length ? l.map((p) => `<div class="lrow blk-row" data-uid="${esc(p.id)}"><div class="lav"></div><div class="ltx"><b>${esc(p.display_name || p.username)}</b><span>@${esc(p.username)}</span></div></div>`).join("") : empty("No accounts found", "Check the spelling or try a username.");
+        put(body, key, h, () => $$("#srBody .lav").forEach((el, i) => setAv(el, l[i].avatar_url, l[i].username))); return;
       }
-      if (name === "Live") { body.innerHTML = empty("No one is live right now", "i-video"); return; }
+      if (name === "Live") { put(body, key, empty("No one is live right now", "Come back soon. Creators go live all the time.")); return; }
       if (name === "Trending") {
-        const l = await queryPosts((x) => x.order("created_at", { ascending: false }).limit(150)), m = new Map();
-        l.forEach((p) => ((p.text || "").match(/#[\p{L}\p{N}_]+/gu) || []).forEach((t) => m.set(t.toLowerCase(), (m.get(t.toLowerCase()) || 0) + 1)));
-        const top = [...m.entries()].filter((e) => !term || e[0].includes(term.toLowerCase())).sort((a, b) => b[1] - a[1]).slice(0, 15);
-        body.innerHTML = top.length ? top.map((e, i) => `<div class="sr-row" data-q="${esc(e[0])}"><em>${i + 1}</em><span>${esc(e[0])}</span><small>${e[1]} posts</small></div>`).join("") : empty("Nothing trending yet", "i-bolt"); return;
+        const l = await queryPosts((x) => { let y = x.eq("type", "video"); if (term) y = y.ilike("caption", like); return y.order("created_at", { ascending: false }).limit(150); });
+        const score = (p) => (p.likes || 0) * 5 + (p.comments || 0) * 8 + (p.views || 0);
+        const top = l.slice().sort((a, b) => score(b) - score(a)).slice(0, 30), tids = top.map((p) => p.id);
+        put(body, key, top.length ? `<div class="sr-grid two">${top.map((p, i) => tile(p, i + 1)).join("")}</div>` : empty("Nothing trending yet", "Videos will show up here as they take off."), () => { body._ids = tids; });
+        body._ids = tids; return;
       }
       if (name === "Sounds") {
         const l = await posts("video");
-        body.innerHTML = l.length ? l.map((p) => `<div class="sr-row" data-id="${esc(p.id)}">${ic("i-music")}<span>Original sound<small>${esc((p.text || "").slice(0, 40))}</small></span></div>`).join("") : empty("No sounds found", "i-music"); return;
+        put(body, key, l.length ? l.map((p) => `<div class="sr-row" data-id="${esc(p.id)}">${ic("i-music")}<span>Original sound<small>${esc((p.text || "").slice(0, 40))}</small></span></div>`).join("") : empty("No sounds found", "Try another word.")); return;
       }
       const type = { Videos: "video", Topics: "topic", Photos: "photo" }[name];
       const l = await posts(type);
-      body.innerHTML = l.length ? `<div class="sr-grid">${l.map(tile).join("")}</div>` : empty("No results for \"" + esc(q) + "\"");
-      body._ids = l.map((p) => p.id);
-    } catch (e) { body.innerHTML = empty("Couldn't search right now"); }
+      const ids = l.map((p) => p.id);
+      put(body, key, l.length ? `<div class="sr-grid${name === "Top" ? " two" : ""}">${l.map((p) => tile(p)).join("")}</div>` : empty("No results for \"" + esc(q) + "\"", "Try another word or check the spelling."), () => { body._ids = ids; });
+      body._ids = ids;
+    } catch (e) { if (!had) body.innerHTML = empty("Couldn't search right now", "Check your connection and try again."); }
   }
   const submit = (q) => { q = (q || inp.value).trim(); if (!q) return; addRS(q); tab = 0; $$("#srTabs button").forEach((b, i) => b.classList.toggle("on", i === 0)); run(q); inp.blur(); };
-  window.mixoOpenSearch = () => { sr.classList.remove("hidden"); inp.value = ""; $(".sr-x", sr).classList.add("hidden"); home(); setTimeout(() => inp.focus(), 80); };
-  $(".sr-back", sr).onclick = () => { sr.classList.add("hidden"); inp.blur(); };
+  // results play like TikTok: the top video plays on its own (no sound), the next one plays as you scroll
+  let prevOn = true, prevRaf = 0;
+  try {
+  const pickPreview = () => {
+    prevRaf = 0;
+    const vs = $$("#srBody .sr-t.video video");
+    if (!vs.length) return;
+    let pick = null;
+    if (prevOn && !sr.classList.contains("hidden") && !sr.classList.contains("lowz") && !document.hidden) {
+      const br = body.getBoundingClientRect();
+      for (const v of vs) { const r = v.getBoundingClientRect(); if (r.height > 0 && r.top >= br.top - 4 && r.bottom <= br.bottom + 4) { pick = v; break; } }
+      if (!pick) { let best = 0; for (const v of vs) { const r = v.getBoundingClientRect(), o = Math.min(r.bottom, br.bottom) - Math.max(r.top, br.top); if (o > best) { best = o; pick = v; } } }
+    }
+    vs.forEach((v) => {
+      if (v === pick) { if (v.paused) { v.muted = TABS[tab] !== "Top"; v.loop = true; v.preload = "auto"; v.play().catch(() => { v.muted = true; v.play().catch(() => {}); }); } }
+      else if (!v.paused) v.pause();
+    });
+  };
+  const schedPreview = () => { if (!prevRaf) prevRaf = requestAnimationFrame(pickPreview); };
+  body.addEventListener("scroll", schedPreview, { passive: true });
+  new MutationObserver(() => setTimeout(schedPreview, 80)).observe(body, { childList: true, subtree: true });
+  new MutationObserver(schedPreview).observe(sr, { attributes: true, attributeFilter: ["class"] });
+  window.mixoSrPause = () => { prevOn = false; pickPreview(); };
+  window.mixoSrPlay = () => { prevOn = true; schedPreview(); };
+  } catch (e) {}
+  // Home goes quiet while search is open, and picks up again when you come back
+  const resumeHome = () => { try { if ($("#home").classList.contains("on") && MIXO.current && $("#vcSheet").classList.contains("hidden") && sr.classList.contains("hidden")) MIXO.current.play().catch(() => {}); } catch (e) {} };
+  window.mixoOpenSearch = () => { try { pauseAll(); } catch (e) {} sr.classList.remove("hidden"); inp.value = ""; $(".sr-x", sr).classList.add("hidden"); home(); setTimeout(() => inp.focus(), 80); };
+  $(".sr-back", sr).onclick = () => { sr.classList.add("hidden"); inp.blur(); resumeHome(); };
   $(".sr-x", sr).onclick = () => { inp.value = ""; $(".sr-x", sr).classList.add("hidden"); home(); inp.focus(); };
   inp.addEventListener("input", () => { const q = inp.value.trim(); $(".sr-x", sr).classList.toggle("hidden", !q); q ? typing(q) : home(); });
   inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } });
@@ -5631,7 +5907,12 @@ function trFresh(el) {
     if (e.target.closest("[data-clr]")) { LS.set(meKey("mixo_recent_search"), []); home(); return; }
     const u = e.target.closest("[data-uid]"); if (u) { sr.classList.add("hidden"); openUserById(u.dataset.uid); return; }
     const q = e.target.closest("[data-q]"); if (q) { submit(q.dataset.q); return; }
-    const t = e.target.closest("[data-id]"); if (t) { try { openVidCard(t.dataset.id, body._ids || [t.dataset.id]); } catch (er) {} }
+    const t = e.target.closest("[data-id]");
+    if (t) {
+      const tv = TABS[tab] === "Top" && t.classList.contains("video") && t.querySelector("video");
+      if (tv && !tv.paused) { tv.muted = false; tv.currentTime = 0; tv.play().catch(() => { tv.muted = true; tv.play().catch(() => {}); }); return; }
+      try { openVidCard(t.dataset.id, body._ids || [t.dataset.id]); } catch (er) {}
+    }
   };
   // search icon on every video, beside the 3 dots
   const addSearch = (clip) => {
@@ -5822,11 +6103,10 @@ function trFresh(el) {
       const { data, error } = await sb.from("lives").select("id,title,host_id,started_at,profiles:host_id(username,display_name,avatar_url)").eq("status", "live").gte("started_at", since).order("started_at", { ascending: false }).limit(40);
       if (error) throw error;
       if (!data.length) { box.innerHTML = `<div class="lv-hero"><div class="lv-orb"><svg class="mx-logo" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M17 6l7 7 7-7"/><rect x="6" y="13" width="36" height="28" rx="10"/><path d="M20 21l11 6-11 6z" fill="currentColor"/></svg></div><h2>No one is live right now. Be the first!</h2><p>Start a live stream and connect with viewers in real time</p><h5>✦ Trending lives</h5><div class="lv-two"><div>${icon("video")}<b>No lives yet</b><span>Check back soon</span></div><div>${icon("users")}<b>No trends right now</b><span>New streams will appear here</span></div></div></div>`; return; }
-      box.innerHTML = data.map((l) => {
+      keep(box, data.map((l) => {
         const p = l.profiles || {}, nm = p.display_name || p.username || "user";
         return `<button type="button" class="lv-card" data-id="${l.id}">${p.avatar_url ? `<img class="bg" src="${esc(p.avatar_url)}" alt="">` : ""}<span class="tag"><i></i>LIVE</span><div class="inf"><b>${esc(nm)}</b><span>${esc(l.title || "@" + (p.username || ""))}</span></div></button>`;
-      }).join("");
-      $$(".lv-card", box).forEach((c, i) => (c.onclick = () => joinLive(data[i])));
+      }).join(""), () => $$(".lv-card", box).forEach((c, i) => (c.onclick = () => joinLive(data[i]))));
     } catch (e) {
       box.innerHTML = `<div class="lv-empty">${/relation|schema cache|does not exist/i.test(errMsg(e)) ? "Live isn't set up yet. Run live.sql in Supabase first." : "Couldn't load lives. Check your internet."}</div>`;
     }
@@ -6261,17 +6541,11 @@ function tapFeel() {
   o.frequency.value = 900; g.gain.setValueAtTime(0.08, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
   o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + 0.06);
 }
-(() => {
-  const b = document.createElement("button"); b.type = "button"; b.className = "tapset";
-  const paint = () => { b.textContent = "Tap feedback: " + (tapOn() ? "On" : "Off"); };
-  b.onclick = () => { localStorage.setItem("mixoTapFeel", tapOn() ? "off" : "on"); paint(); tapFeel(); };
-  paint(); $("#settingsPg").appendChild(b);
-})();
 // swipe left-to-right = press the back button that is on top
 let sw = null;
 document.addEventListener("touchstart", (e) => {
   const t = e.touches[0];
-  sw = e.touches.length > 1 || e.target.closest("input,textarea,.bw,#lvRoom,#lvSetup,#callUI,#connect,[id^=crop]") ? null : { x: t.clientX, y: t.clientY, at: Date.now(), el: e.target };
+  sw = e.touches.length > 1 || e.target.closest("input,textarea,.bw,.swr,#lvRoom,#lvSetup,#callUI,#connect,[id^=crop]") ? null : { x: t.clientX, y: t.clientY, at: Date.now(), el: e.target };
 }, { passive: true });
 document.addEventListener("touchend", (e) => {
   if (!sw) return;
@@ -6285,3 +6559,458 @@ document.addEventListener("touchend", (e) => {
   });
   if (back) back.click();
 }, { passive: true });
+
+// ============ NAV: sheets follow your finger ============
+(function navFx() {
+  if ($("#navCss")) return;
+  const st = document.createElement("style"); st.id = "navCss";
+  st.textContent = ".fsheet>.panel{transition:height .26s cubic-bezier(.2,.8,.2,1),transform .26s cubic-bezier(.2,.8,.2,1)}.fsheet>.panel.drag{transition:none}" +
+    "#sndPick>.lpanel{display:flex;flex-direction:column;height:62dvh;max-height:62dvh}#sndPick>.lpanel.full{height:100dvh;max-height:100dvh;border-radius:0}#sndPick #spBody{flex:1;min-height:0;overflow-y:auto}#sndPick .com-grab{margin:0 0 4px}" +
+    ".bw.swb{transition:transform .24s cubic-bezier(.2,.8,.2,1)}";
+  document.head.appendChild(st);
+  // drag up = grows to full screen, drag down = follows your finger, let go: back to normal or closed
+  function fSheet(sheet, scroller) {
+    const panel = sheet.querySelector(".panel");
+    if (!panel || sheet.classList.contains("fsheet")) return;
+    sheet.classList.add("fsheet");
+    if (!panel.querySelector(".com-grab")) panel.insertAdjacentHTML("afterbegin", '<div class="com-grab"></div>');
+    let d = null;
+    const reset = () => { panel.style.height = panel.style.transform = panel.style.maxHeight = ""; };
+    function bind(el, inList) {
+      el.addEventListener("touchstart", (e) => {
+        if (e.touches.length !== 1) return;
+        d = { y0: e.touches[0].clientY, h0: panel.offsetHeight, full: panel.classList.contains("full"), t: Date.now(), on: false, dy: 0, top: !inList || scroller.scrollTop <= 0 };
+      }, { passive: true });
+      el.addEventListener("touchmove", (e) => {
+        if (!d) return;
+        const dy = e.touches[0].clientY - d.y0; d.dy = dy;
+        if (!d.on) {
+          if (Math.abs(dy) < 8) return;
+          if (inList && (!d.top || dy < 0)) { d = null; return; }   // let the list scroll
+          d.on = true; panel.classList.add("drag"); panel.style.maxHeight = "none";
+        }
+        if (e.cancelable) e.preventDefault();
+        panel.style.height = dy < 0 && !d.full ? Math.min(innerHeight, d.h0 - dy) + "px" : d.h0 + "px";
+        panel.style.transform = dy > 0 ? "translateY(" + dy + "px)" : "";
+      }, { passive: false });
+      const end = () => {
+        if (!d) return;
+        const x = d; d = null;
+        if (!x.on) return;
+        const v = x.dy / Math.max(1, Date.now() - x.t);
+        panel.classList.remove("drag"); void panel.offsetHeight;
+        if (x.dy > 110 || v > 0.7) {
+          if (x.full) { panel.classList.remove("full"); reset(); }
+          else { panel.style.transform = "translateY(100%)"; setTimeout(() => { sheet.classList.add("hidden"); reset(); }, 250); }
+        } else if (x.dy < -70 || v < -0.7) { if (!x.full) panel.classList.add("full"); reset(); }
+        else reset();
+      };
+      el.addEventListener("touchend", end, { passive: true });
+      el.addEventListener("touchcancel", end, { passive: true });
+    }
+    panel.querySelectorAll(".com-grab, h3").forEach((el) => bind(el, false));
+    if (scroller) bind(scroller, true);
+  }
+  fSheet($("#comSheet"), $("#comList"));
+  fSheet($("#sndPick"), $("#spBody"));
+})();
+
+// custom pin artwork (no emoji)
+const pinSvg = (slash) => '<svg class="pinart" viewBox="0 0 32 32" aria-hidden="true">' +
+  '<g transform="rotate(40 16 16)"><path d="M16 20v10" stroke="#dce8ff" stroke-width="2.2" stroke-linecap="round"/><path d="M11 3h10a1.8 1.8 0 0 1 0 3.6h-1l.8 7c2.7 1 4.4 3 4.700 5.200.1.700-.4 1.200-1.100 1.200H7.600c-.7 0-1.200-.5-1.100-1.200.3-2.200 2-4.200 4.700-5.200l.8-7h-1A1.8 1.8 0 0 1 11 3z" fill="url(#cbg)" stroke="#cfe0ff" stroke-width="1.2" stroke-linejoin="round"/><path d="M14 8l-.5 5" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".75"/></g>' +
+  (slash ? '<path d="M5 5l22 22" stroke="#ff6b88" stroke-width="2.8" stroke-linecap="round"/>' : "") + "</svg>";
+const PIN_ART = pinSvg(false), PIN_OFF_ART = pinSvg(true);
+
+// ============ PINNED MESSAGE: long-press a message, tap the pin, it shows at the top of the chat ============
+// (kept on this phone for now; one pin per chat)
+(function pinFx() {
+  if ($("#chatPin")) return;
+  const st = document.createElement("style"); st.id = "pinCss";
+  st.textContent = "#chatPin{flex:none;display:flex;align-items:center;gap:10px;padding:9px 14px;background:rgba(14,28,90,.94);border-bottom:1px solid rgba(120,150,255,.28);position:relative;z-index:3}#chatPin.hidden{display:none}" +
+    "#chatPin .pn-tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;text-align:left;color:#fff}#chatPin .pn-tx b{font-size:12px;color:#5db9ff}#chatPin .pn-tx span{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
+    "#chatPin button{flex:none;width:30px;height:30px;border-radius:50%;font-size:20px;line-height:1;color:#fff;background:rgba(255,255,255,.12)}" +
+    ".bw.pn-flash{animation:pnflash 1.1s}@keyframes pnflash{0%,60%{filter:brightness(1.7)}100%{filter:none}}";
+  document.head.appendChild(st);
+  const bar = document.createElement("div"); bar.id = "chatPin"; bar.className = "hidden";
+  bar.innerHTML = PIN_ART + '<div class="pn-tx"><b>Pinned message</b><span></span></div><button type="button" aria-label="Unpin">&times;</button>';
+  $("#chatBody").insertAdjacentElement("beforebegin", bar);
+  const key = () => "mixo.pin." + (chat.conv ? chat.conv.id : "u" + chat.uid);
+  const shared = () => !!(chat.conv && "pin_msg" in chat.conv);
+  const get = () => {
+    if (shared()) return chat.conv.pin_msg ? { id: String(chat.conv.pin_msg), snip: chat.conv.pin_snip || "Message" } : null;
+    try { return JSON.parse(localStorage.getItem(key()) || "null"); } catch (e) { return null; }
+  };
+  async function put(v) {
+    if (shared()) {
+      const c = chat.conv, was = [c.pin_msg, c.pin_snip];
+      c.pin_msg = v ? v.id : null; c.pin_snip = v ? v.snip : null; paint();
+      const r = await sb.rpc("set_pin", { p_conv: c.id, p_msg: v ? String(v.id) : "", p_snip: v ? v.snip : "" });
+      if (r.error) { c.pin_msg = was[0]; c.pin_snip = was[1]; paint(); navNote("Couldn't pin: run mixo_pins.sql in Supabase", 6000); }
+      return;
+    }
+    try { v ? localStorage.setItem(key(), JSON.stringify(v)) : localStorage.removeItem(key()); } catch (e) {}
+    if (v) navNote("Pinned on this phone only. Run mixo_pins.sql in Supabase so both of you see it", 6000);
+  }
+  function paint() {
+    const p = chat.open ? get() : null;
+    if (!p || (chat.conv && boxState().d[chat.conv.id] && !chat.msgs.some((m) => String(m.id) === p.id))) return bar.classList.add("hidden");
+    bar.querySelector(".pn-tx span").textContent = p.snip;
+    bar.classList.remove("hidden");
+  }
+  const _rc = renderChat;
+  renderChat = function () { const r = _rc.apply(this, arguments); paint(); return r; };
+  const _sr = showReactBar;
+  showReactBar = function (bw) {
+    _sr(bw);
+    const rb = $("#reactBar"), on = (get() || {}).id === String(bw.dataset.m);
+    rb.insertAdjacentHTML("beforeend", `<button type="button" class="rpin" aria-label="${on ? "Unpin" : "Pin"}">${on ? PIN_OFF_ART : PIN_ART}</button>`);
+    const r = bw.getBoundingClientRect(), w = rb.offsetWidth;
+    rb.style.left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8) + "px";
+  };
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("#reactBar .rpin")) return;
+    e.stopPropagation(); e.preventDefault();
+    const id = rxFor; hideReactBar();
+    if ((get() || {}).id === String(id)) put(null);
+    else { const m = chat.msgs.find((x) => x.id === id); if (m) put({ id, snip: snipOf(m) || "Message" }); }
+    paint();
+  }, true);
+  bar.addEventListener("click", (e) => {
+    if (e.target.closest("button")) { put(null); return paint(); }
+    const p = get(), el = p && $('#chatBody .bw[data-m="' + p.id + '"]');
+    if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.classList.remove("pn-flash"); void el.offsetWidth; el.classList.add("pn-flash");
+  });
+})();
+
+
+// ============ NAV 2: quiet home audio, swipes between screens, neon sheets ============
+function navNote(msg, ms) {
+  let n = $("#navNote");
+  if (!n) { n = document.createElement("div"); n.id = "navNote"; document.body.appendChild(n); }
+  n.textContent = msg; n.classList.add("show"); clearTimeout(navNote.t);
+  if (ms) navNote.t = setTimeout(() => n.classList.remove("show"), ms);
+}
+(function nav2() {
+  if ($("#nav2Css")) return;
+  const NX = ["#sheet", "#setSheet", "#optSheet", "#listSheet", "#blkSheet", "#viewersSheet"];
+  const nx = (suf) => NX.map((x) => x + suf).join(",");
+  const st = document.createElement("style"); st.id = "nav2Css";
+  st.textContent =
+    "#navNote{position:fixed;left:50%;bottom:120px;transform:translateX(-50%);z-index:90;max-width:90%;padding:10px 16px;border-radius:16px;background:rgba(10,30,110,.96);color:#fff;font:700 13px system-ui,sans-serif;text-align:center;display:none}#navNote.show{display:block}" +
+    "#authLoad .al-box{background:none!important;border:0!important;box-shadow:none!important;padding:0!important}" +
+    "#creator.nxin{animation:nxIn .26s cubic-bezier(.2,.8,.2,1)}@keyframes nxIn{from{transform:translateX(46px);opacity:.3}to{transform:none;opacity:1}}" +
+    // neon sheets: same look as the chat menu
+    nx("") + "{background:radial-gradient(120% 40% at 0% 0%,rgba(30,90,255,.55),transparent 60%),radial-gradient(90% 40% at 100% 100%,rgba(50,90,255,.55),transparent 65%),rgba(1,4,24,.92);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);align-items:center;justify-content:center}" +
+    nx(">.panel") + "{width:min(100vw,456px);box-sizing:border-box;background:none;border:0;box-shadow:none;padding:18px;margin:0;border-radius:0;display:grid;gap:12px;align-content:start;max-height:88dvh;overflow-y:auto;transition:transform .26s cubic-bezier(.2,.8,.2,1),opacity .26s}" +
+    nx(">.panel.drag") + "{transition:none}" +
+    nx(" h3") + "{margin:0 0 2px;text-align:center;color:#fff;font-size:22px;font-weight:800}" +
+    nx(" .opt") + ",.nx-cancel{display:flex;align-items:center;gap:14px;width:100%;min-height:62px;padding:0 20px;border-radius:32px;color:#fff;font-size:20px;font-weight:700;text-align:left;border:1.5px solid #2f7bff;background:linear-gradient(180deg,rgba(20,60,200,.35),rgba(2,8,60,.85));box-shadow:0 0 18px rgba(47,123,255,.55),inset 0 0 14px rgba(47,123,255,.2);margin:0}" +
+    nx(" .opt .ic") + "{width:30px;height:30px;flex:none;color:#3fe0d0;stroke:#3fd8e8}" +
+    nx(" .opt.danger") + "{color:#ff5a78;border-color:#ff3b6b;background:linear-gradient(90deg,rgba(255,40,90,.28),rgba(2,8,60,.85) 45%);box-shadow:0 0 18px rgba(255,60,100,.5),inset 0 0 14px rgba(255,60,100,.15)}" +
+    nx(" .opt.danger .ic") + "{color:#ff5a78;stroke:#ff5a78}" +
+    nx(" .lrow") + "{display:flex;align-items:center;gap:14px;width:100%;min-height:68px;padding:8px 18px 8px 12px;border-radius:34px;color:#fff;border:1.5px solid #2f7bff;background:linear-gradient(180deg,rgba(20,60,200,.35),rgba(2,8,60,.85));box-shadow:0 0 18px rgba(47,123,255,.55),inset 0 0 14px rgba(47,123,255,.2);margin:0 0 12px}" +
+    ".nx-cancel{justify-content:center;min-height:56px;margin-top:2px}" +
+    nx(" .hint") + "{text-align:center;color:#9db4ff}";
+  document.head.appendChild(st);
+
+  // --- the home video never makes sound while anything is on top of Home (camera, chat, stories)
+  const covered = () => !!document.querySelector("#cam:not(.hidden),#chat:not(.hidden),#stView:not(.hidden)");
+  document.addEventListener("play", (e) => { const v = e.target; if (v && v.matches && v.matches("#feed video") && covered()) { v.pause(); quietFeed(); } }, true);
+  const mo = new MutationObserver(() => {
+    if (covered()) { quietFeed(); pauseAll(); return; }
+    const cur = MIXO.current;
+    if ($("#home").classList.contains("on") && cur && cur.paused && !cur.closest(".clip").classList.contains("paused")) cur.play().catch(() => {});
+  });
+  ["#cam", "#chat", "#stView"].forEach((q) => { const el = $(q); if (el) mo.observe(el, { attributes: true, attributeFilter: ["class"] }); });
+
+  // --- swipe a video to the left = open that creator's profile
+  const feed = $("#feed");
+  let fs = null;
+  feed.addEventListener("touchstart", (e) => {
+    const clip = e.touches.length === 1 && !e.target.closest("input,textarea") ? e.target.closest(".clip") : null;
+    fs = clip ? { clip, x: e.touches[0].clientX, y: e.touches[0].clientY, on: false, dx: 0 } : null;
+  }, { passive: true });
+  feed.addEventListener("touchmove", (e) => {
+    if (!fs) return;
+    const dx = e.touches[0].clientX - fs.x, dy = Math.abs(e.touches[0].clientY - fs.y);
+    if (!fs.on) { if (dy > 16 && dy > Math.abs(dx)) { fs = null; return; } if (dx > -14) return; fs.on = true; fs.clip.style.transition = "none"; }
+    fs.dx = dx; fs.clip.style.transform = "translateX(" + Math.max(dx, -170) * 0.45 + "px)";
+  }, { passive: true });
+  const fEnd = () => {
+    if (!fs) return;
+    const f = fs; fs = null;
+    if (!f.on) return;
+    f.clip.style.transition = "transform .22s"; f.clip.style.transform = "";
+    setTimeout(() => { f.clip.style.transition = ""; }, 260);
+    if (f.dx > -90) return;
+    const v = videos.find((x) => x.id == f.clip.dataset.id) || postCache.get(String(f.clip.dataset.id));
+    if (!v) return;
+    openCreator(v);
+    const c = $("#creator"); c.classList.add("nxin"); setTimeout(() => c.classList.remove("nxin"), 320);
+  };
+  feed.addEventListener("touchend", fEnd, { passive: true });
+  feed.addEventListener("touchcancel", fEnd, { passive: true });
+
+  // --- own profile: swipe left / right to change Videos, Topics, Photos, Saved
+  const pg = $("#profile");
+  let ps = null;
+  pg.addEventListener("touchstart", (e) => { ps = e.touches.length === 1 && !e.target.closest("input,textarea") ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }, { passive: true });
+  pg.addEventListener("touchend", (e) => {
+    if (!ps) return;
+    const t = e.changedTouches[0], dx = t.clientX - ps.x, dy = Math.abs(t.clientY - ps.y); ps = null;
+    if (Math.abs(dx) < 70 || dy > 45 || Math.abs(dx) < dy * 2) return;
+    const tabs = [...$$("#pTabs button")], i = tabs.findIndex((b) => b.classList.contains("on")), j = i + (dx < 0 ? 1 : -1);
+    if (tabs[j]) tabs[j].click();
+  }, { passive: true });
+
+  // --- neon sheets: Cancel button + drag down to close (they follow your finger)
+  NX.forEach((q) => {
+    const sheet = $(q), panel = sheet && sheet.querySelector(":scope>.panel");
+    if (!panel) return;
+    panel.insertAdjacentHTML("beforeend", '<button type="button" class="nx-cancel">Cancel</button>');
+    panel.querySelector(".nx-cancel").onclick = () => sheet.classList.add("hidden");
+    const scroller = (el) => { while (el && el !== panel) { if (el.scrollHeight > el.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el; el = el.parentElement; } return panel; };
+    let d = null;
+    panel.addEventListener("touchstart", (e) => { d = e.touches.length === 1 ? { y0: e.touches[0].clientY, t: Date.now(), on: false, dy: 0, sc: scroller(e.target) } : null; }, { passive: true });
+    panel.addEventListener("touchmove", (e) => {
+      if (!d) return;
+      const dy = e.touches[0].clientY - d.y0; d.dy = dy;
+      if (!d.on) { if (Math.abs(dy) < 8) return; if (dy < 0 || d.sc.scrollTop > 0) { d = null; return; } d.on = true; panel.classList.add("drag"); }
+      if (e.cancelable) e.preventDefault();
+      panel.style.transform = "translateY(" + dy + "px)"; panel.style.opacity = Math.max(0.3, 1 - dy / 520);
+    }, { passive: false });
+    const end = () => {
+      if (!d) return;
+      const x = d; d = null;
+      if (!x.on) return;
+      panel.classList.remove("drag"); void panel.offsetHeight;
+      const reset = () => { panel.style.transform = panel.style.opacity = ""; };
+      if (x.dy > 110 || x.dy / Math.max(1, Date.now() - x.t) > 0.7) { panel.style.transform = "translateY(100vh)"; panel.style.opacity = "0"; setTimeout(() => { sheet.classList.add("hidden"); reset(); }, 260); }
+      else reset();
+    };
+    panel.addEventListener("touchend", end, { passive: true });
+    panel.addEventListener("touchcancel", end, { passive: true });
+  });
+})();
+
+
+// ============ round badges in the Inbox list (status / voice / photo) ============
+(function badgeCss() {
+  if ($("#badgeCss")) return;
+  const st = document.createElement("style"); st.id = "badgeCss";
+  st.textContent = ".stbadge,.pvbadge{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;margin-right:7px;vertical-align:middle;flex:none}" +
+    ".stbadge,.pvbadge{background:linear-gradient(135deg,#2f6bff,#6a3bff);box-shadow:none}.stbadge svg{width:15px;height:15px}" +
+    ".pvbadge svg{width:14px;height:14px}";
+  document.head.appendChild(st);
+})();
+
+// ============ NAV 3: the rest of the sheets get the same neon look ============
+(function nav3() {
+  if ($("#nav3Css")) return;
+  const PILL = "border:1.5px solid #2f7bff;background:linear-gradient(180deg,rgba(20,60,200,.35),rgba(2,8,60,.85));box-shadow:0 0 18px rgba(47,123,255,.55),inset 0 0 14px rgba(47,123,255,.2);color:#fff";
+  const BOT = ["#editSheet", "#photoSheet", "#topicSheet", "#cardSheet", "#cxSheet", "#comSheet", "#sndPick"];
+  const CEN = ["#reportSheet", "#recentSheet"];
+  const st = document.createElement("style"); st.id = "nav3Css";
+  st.textContent =
+    // bottom sheets that keep their shape: glowing top edge + neon gradient
+    BOT.map((x) => x + ">.panel").join(",") + "{background:linear-gradient(180deg,rgba(24,70,210,.32),rgba(2,8,60,.97) 46%)!important;border-top:1.5px solid #2f7bff!important;box-shadow:0 -10px 34px rgba(47,123,255,.5),inset 0 10px 26px rgba(47,123,255,.14)!important}" +
+    BOT.join(",") + "{background:rgba(1,4,24,.72);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}" +
+    "#sndPick .lrow{display:flex;align-items:center;gap:14px;width:100%;min-height:64px;padding:8px 16px 8px 10px;border-radius:32px;margin:0 0 10px;" + PILL + "}" +
+    // report + recent become full neon pages like the chat menu
+    CEN.join(",") + "{background:radial-gradient(120% 40% at 0% 0%,rgba(30,90,255,.55),transparent 60%),radial-gradient(90% 40% at 100% 100%,rgba(50,90,255,.55),transparent 65%),rgba(1,4,24,.92);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);align-items:center;justify-content:center}" +
+    CEN.map((x) => x + ">.panel").join(",") + "{width:min(100vw,456px);box-sizing:border-box;background:none!important;border:0!important;box-shadow:none!important;padding:18px;margin:0;border-radius:0!important;display:grid;gap:12px;align-content:start;max-height:88dvh;overflow-y:auto;transition:transform .26s cubic-bezier(.2,.8,.2,1),opacity .26s}" +
+    CEN.map((x) => x + ">.panel.drag").join(",") + "{transition:none}" +
+    CEN.map((x) => x + " h3").join(",") + "{margin:0 0 2px;text-align:center;color:#fff;font-size:22px;font-weight:800}" +
+    "#repReasons button{min-height:54px;padding:0 20px;border-radius:30px;font-size:17px;font-weight:700;" + PILL + "}" +
+    "#repReasons button.on{border-color:#3fe0d0;box-shadow:0 0 18px rgba(63,224,208,.6),inset 0 0 14px rgba(63,224,208,.2)}" +
+    "#recentSheet .rr{border-radius:30px;padding:12px 14px;margin:0 0 12px;" + PILL + "}";
+  document.head.appendChild(st);
+  // drag down to close (follows the finger); Recent also gets a Cancel pill, Report keeps its own buttons
+  CEN.forEach((q) => {
+    const sheet = $(q), panel = sheet && sheet.querySelector(":scope>.panel");
+    if (!panel) return;
+    if (q === "#recentSheet") {
+      panel.insertAdjacentHTML("beforeend", '<button type="button" class="nx-cancel">Cancel</button>');
+      panel.querySelector(".nx-cancel").onclick = () => sheet.classList.add("hidden");
+    }
+    const scroller = (el) => { while (el && el !== panel) { if (el.scrollHeight > el.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el; el = el.parentElement; } return panel; };
+    let d = null;
+    panel.addEventListener("touchstart", (e) => { d = e.touches.length === 1 && !e.target.closest("input,textarea") ? { y0: e.touches[0].clientY, t: Date.now(), on: false, dy: 0, sc: scroller(e.target) } : null; }, { passive: true });
+    panel.addEventListener("touchmove", (e) => {
+      if (!d) return;
+      const dy = e.touches[0].clientY - d.y0; d.dy = dy;
+      if (!d.on) { if (Math.abs(dy) < 8) return; if (dy < 0 || d.sc.scrollTop > 0) { d = null; return; } d.on = true; panel.classList.add("drag"); }
+      if (e.cancelable) e.preventDefault();
+      panel.style.transform = "translateY(" + dy + "px)"; panel.style.opacity = Math.max(0.3, 1 - dy / 520);
+    }, { passive: false });
+    const end = () => {
+      if (!d) return;
+      const x = d; d = null;
+      if (!x.on) return;
+      panel.classList.remove("drag"); void panel.offsetHeight;
+      const reset = () => { panel.style.transform = panel.style.opacity = ""; };
+      if (x.dy > 110 || x.dy / Math.max(1, Date.now() - x.t) > 0.7) { panel.style.transform = "translateY(100vh)"; panel.style.opacity = "0"; setTimeout(() => { sheet.classList.add("hidden"); reset(); }, 260); }
+      else reset();
+    };
+    panel.addEventListener("touchend", end, { passive: true });
+    panel.addEventListener("touchcancel", end, { passive: true });
+  });
+})();
+
+// ============ INBOX: swipe left for Archive / Delete + the Archived page ============
+function renderArchive(list, st) {
+  const n = list.length, badge = $("#arcN"), body = $("#arcBody");
+  if (!badge || !body) return;
+  // the number = how many archived PEOPLE sent something unread (5 messages from one person still count as 1)
+  const fresh = list.filter((c) => inbox.unread.get(c.id) > 0).length;
+  badge.textContent = fresh > 9 ? "9+" : fresh;
+  badge.classList.toggle("hidden", !fresh);
+  keep(body, n ? list.map((c) => swipeRow(c, st, true)).join("")
+    : `<div class="arc-empty"><i>${ARC_ART}</i><b>No archived chats</b></div>`, () => paintRowPics("#arcBody"));
+}
+(function swipeBox() {
+  const btn = document.createElement("button");
+  btn.type = "button"; btn.id = "arcBtn"; btn.setAttribute("aria-label", "Archived chats");
+  btn.innerHTML = ARC_ART + '<i id="arcN" class="hidden">0</i>';
+  $("#inbox").appendChild(btn);
+  const pg = document.createElement("div"); pg.id = "arcPg"; pg.className = "hidden";
+  pg.innerHTML = '<div class="arc-head"><button type="button" id="arcBack" aria-label="Back">' + icon("back") + '</button><h2>Archived</h2></div>' +
+    '<div class="arc-hero"><i>' + ARC_ART + '</i></div><div id="arcBody"></div>';
+  $("#app").appendChild(pg);
+  btn.onclick = () => { closeRows(); pg.classList.remove("hidden"); renderInbox(); };
+  $("#arcBack").onclick = () => { closeRows(); pg.classList.add("hidden"); };
+  $$("#nav [data-page]").forEach((b) => b.addEventListener("click", () => pg.classList.add("hidden")));
+
+  const W = 156; // width of the two buttons
+  const set = (w, open) => { w.classList.toggle("open", open); const t = w.firstElementChild; t.style.transition = ""; t.style.transform = open ? "translateX(-" + W + "px)" : ""; };
+  function closeRows(not) { $$(".swr.open").forEach((w) => { if (w !== not) set(w, false); }); }
+  let d = null, moved = 0;
+  document.addEventListener("touchstart", (e) => {
+    const w = e.touches.length === 1 && e.target.closest(".swr");
+    d = w ? { w, x: e.touches[0].clientX, y: e.touches[0].clientY, base: w.classList.contains("open") ? -W : 0, on: false, at: 0 } : null;
+  }, { passive: true });
+  document.addEventListener("touchmove", (e) => {
+    if (!d) return;
+    const dx = e.touches[0].clientX - d.x, dy = e.touches[0].clientY - d.y;
+    if (!d.on) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { d = null; return; }
+      if (Math.abs(dx) < 12) return;
+      d.on = true; closeRows(d.w);
+    }
+    if (e.cancelable) e.preventDefault();
+    d.at = Math.max(-W, Math.min(0, d.base + dx));
+    const t = d.w.firstElementChild; t.style.transition = "none"; t.style.transform = "translateX(" + d.at + "px)";
+  }, { passive: false });
+  const end = () => {
+    if (!d) return;
+    const x = d; d = null;
+    if (!x.on) return;
+    moved = Date.now();
+    set(x.w, x.base ? x.at < -W + 40 : x.at < -50);
+  };
+  document.addEventListener("touchend", end, { passive: true });
+  document.addEventListener("touchcancel", end, { passive: true });
+
+  async function act(w, kind) {
+    const c = inbox.convs.find((x) => x.id === w.dataset.c);
+    if (!c) return;
+    const st = boxState();
+    if (kind === "arc") {
+      const was = !!st.a[c.id];
+      if (was) delete st.a[c.id]; else st.a[c.id] = 1;
+      boxSave(st); renderInbox(); toast(was ? "Chat moved back to Inbox" : "Chat archived");
+      return;
+    }
+    const ok = await confirmBox("Delete this chat?", "It is removed for you on this phone. The other person keeps their copy.", "Delete");
+    if (!ok) return set(w, false);
+    const now = boxState();
+    delete now.a[c.id]; now.d[c.id] = c.last_message_at || new Date().toISOString();
+    boxSave(now);
+    try { localStorage.removeItem("mixo.pin." + c.id); } catch (e) {}
+    renderInbox(); toast("Chat deleted");
+  }
+  // taps: the two buttons, closing an open row, and opening a chat from the Archived page
+  document.addEventListener("click", (e) => {
+    const w = e.target.closest(".swr");
+    if (!w) return closeRows();
+    const b = e.target.closest("[data-sw]");
+    const stop = () => { e.stopPropagation(); e.preventDefault(); };
+    if (b) { stop(); return act(w, b.dataset.sw); }
+    if (Date.now() - moved < 350) return stop();
+    if (w.classList.contains("open")) { stop(); return set(w, false); }
+    if (w.closest("#arcPg")) {
+      const c = inbox.convs.find((x) => x.id === w.dataset.c), p = c && inbox.profiles.get(otherOf(c));
+      if (!p) return;
+      if (e.target.closest(".iav")) { pg.classList.add("hidden"); openUserById(otherOf(c)); }
+      else openChat(p);
+    }
+  }, true);
+  renderInbox();
+})();
+// ---------- video pictures: every video tile shows a picture (like TikTok), even before the video loads ----------
+try {
+  (function () {
+    const SEL = ".pt video, .sr-t video, .snt video, video.athumb";
+    const KEY = "mixo_thumbs_v1";
+    let store = {}, order = [];
+    try { store = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; order = Object.keys(store); } catch (e) { store = {}; order = []; }
+    let saveT = 0;
+    const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { while (order.length > 60) delete store[order.shift()]; localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { try { localStorage.removeItem(KEY); } catch (x) {} } }, 800); };
+    const keyOf = (u) => String(u || "").split("#")[0];
+    const waiting = new Map(), queue = []; let busy = 0;
+    function make(url) {
+      return new Promise((res) => {
+        const v = document.createElement("video");
+        v.muted = true; v.playsInline = true; v.setAttribute("playsinline", ""); v.crossOrigin = "anonymous"; v.preload = "auto";
+        v.style.cssText = "position:fixed;left:-9999px;top:0;width:2px;height:2px;opacity:0;pointer-events:none";
+        let done = false;
+        const end = (d) => { if (done) return; done = true; try { v.pause(); v.removeAttribute("src"); v.load(); v.remove(); } catch (e) {} res(d); };
+        const snap = () => {
+          if (done || !v.videoWidth) return;
+          try {
+            const w = 220, h = Math.max(1, Math.round(w * v.videoHeight / v.videoWidth)), c = document.createElement("canvas");
+            c.width = w; c.height = h; c.getContext("2d").drawImage(v, 0, 0, w, h);
+            end(c.toDataURL("image/jpeg", 0.62));
+          } catch (e) { end(null); }
+        };
+        v.addEventListener("timeupdate", () => { if (v.currentTime > 0.05) snap(); });
+        v.addEventListener("seeked", snap);
+        v.addEventListener("loadeddata", () => { try { if (v.currentTime === 0) v.currentTime = Math.min(0.3, (v.duration || 1) / 5); } catch (e) {} });
+        v.addEventListener("error", () => end(null));
+        setTimeout(() => end(null), 12000);
+        document.body.appendChild(v);
+        v.src = url;
+        try { v.load(); const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+      });
+    }
+    const pump = () => {
+      while (busy < 2 && queue.length) {
+        const url = queue.shift(); busy++;
+        make(url).then((d) => { busy--; if (d) { store[url] = d; order.push(url); save(); } (waiting.get(url) || []).forEach((cb) => cb(d)); waiting.delete(url); pump(); });
+      }
+    };
+    const want = (v) => {
+      const url = keyOf(v.getAttribute("src"));
+      if (!url) return;
+      if (store[url]) { v.poster = store[url]; return; }
+      if (!waiting.has(url)) { waiting.set(url, []); queue.push(url); }
+      waiting.get(url).push((d) => { if (d) v.poster = d; });
+      pump();
+    };
+    const io = "IntersectionObserver" in window ? new IntersectionObserver((es) => es.forEach((en) => { if (en.isIntersecting) { io.unobserve(en.target); want(en.target); } }), { rootMargin: "300px" }) : null;
+    let t = 0;
+    const scan = () => {
+      t = 0;
+      document.querySelectorAll(SEL).forEach((v) => {
+        if (v.dataset.th) return;
+        v.dataset.th = "1";
+        if (store[keyOf(v.getAttribute("src"))]) { v.poster = store[keyOf(v.getAttribute("src"))]; return; }
+        if (io) io.observe(v); else want(v);
+      });
+    };
+    new MutationObserver(() => { if (!t) t = setTimeout(scan, 200); }).observe(document.body, { childList: true, subtree: true });
+    scan();
+  })();
+} catch (e) {}
