@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,800;1,8..60,400&display=swap" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@1,700;1,800;1,900&family=Roboto:wght@500;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=55">
+<link rel="stylesheet" href="style.css?v=58">
 </head>
 <body>
 
@@ -31,6 +31,7 @@
 <linearGradient id="cbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4aa8ff"/><stop offset=".55" stop-color="#2a4dff"/><stop offset="1" stop-color="#5a2bd8"/></linearGradient>
 <linearGradient id="crg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff5a7a"/><stop offset="1" stop-color="#d81848"/></linearGradient>
 </defs>
+<symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/></symbol>
 <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 11 12 3.5 20.5 11v8.2a1.3 1.3 0 0 1-1.3 1.3H15v-5.5H9v5.5H4.8a1.3 1.3 0 0 1-1.3-1.3z"/></symbol>
 <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4 5h16a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-9.5L6 20.5V17H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 5z"/><path d="M7.5 10h9M7.5 13h5"/></symbol>
 <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
@@ -606,7 +607,6 @@
     <button type="button" class="rb" id="camTimer"><span class="cbtn"><svg class="ic"><use href="#i-timer"/></svg></span>Timer</button>
     <button type="button" class="rb" id="camFilter"><span class="cbtn"><svg class="ic"><use href="#i-fx"/></svg></span>Filters</button>
   </div>
-  <div class="cam-fx hidden" id="camFx"><div class="fx-row" id="fxRow"></div></div>
   <div class="cam-time hidden" id="camTime">0:00</div>
   <div class="cam-count hidden" id="camCount">3</div>
   <div class="cam-bottom">
@@ -614,7 +614,7 @@
     <div class="cam-row">
       <button type="button" class="cam-up" id="camUp"><span class="cbtn"><svg class="ic"><use href="#i-image"/></svg></span>Upload</button>
       <button type="button" class="rec" id="camRec" aria-label="Record"><svg viewBox="0 0 100 100"><circle class="trk" cx="50" cy="50" r="46"/><circle class="prog" id="camProg" cx="50" cy="50" r="46"/></svg><i></i></button>
-      <span></span>
+      <div class="cam-fx hidden" id="camFx"><div class="fx-row" id="fxRow"></div></div>
     </div>
   </div>
   <div class="cam-review hidden" id="camReview">
@@ -629,7 +629,27 @@
     <div class="rv-bar">
       <button type="button" class="rv-b" id="camRetake">Retake</button>
       <button type="button" class="rv-b" id="camStory">Story</button>
-      <button type="button" class="rv-b go" id="camNext">Next<svg class="ic"><use href="#i-chev"/></svg></button>
+      <button type="button" class="rv-b rv-next" id="camNext">Next</button>
+    </div>
+    <div class="ed-pan hidden" id="edPan">
+      <div class="ed-h"><b>Edit</b><button type="button" id="edDone">Done</button></div>
+      <div class="ed-tr" id="edTr"><div class="ed-th" id="edTh"></div><div class="ed-sel" id="edSel"><i class="ed-hd l"></i><i class="ed-hd r"></i></div></div>
+      <div class="ed-time"><span id="edT1">0:00</span><b id="edLen">0.0s</b><span id="edT2">0:00</span></div>
+      <div class="ed-row"><span>Speed</span><div class="ed-chips" id="edSp"><button type="button" data-s="0.5">0.5x</button><button type="button" data-s="1" class="on">1x</button><button type="button" data-s="1.5">1.5x</button><button type="button" data-s="2">2x</button></div></div>
+      <div class="ed-row"><span>Volume</span><input type="range" id="edVv" min="0" max="100" value="100"><em id="edVvN">100%</em></div>
+      <div class="ed-row hidden" id="edSvRow"><span>Sound</span><input type="range" id="edSv" min="0" max="100" value="100"><em id="edSvN">100%</em></div>
+      <button type="button" class="ed-snd" id="edSnd"><svg class="ic"><use href="#i-music"/></svg><span id="edSndT">Add sound</span></button>
+    </div>
+    <div class="tx-ed hidden" id="txEd">
+      <div class="tx-top"><button type="button" id="txDel" class="hidden">Delete</button><button type="button" id="txDone">Done</button></div>
+      <div class="tx-bar">
+        <button type="button" id="txAlign" aria-label="Align"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h14"/></svg></button>
+        <button type="button" id="txBg" aria-label="Background"><b>A</b></button>
+        <div class="tx-size"><span>A</span><input type="range" id="txSz" min="4" max="14" step="0.5" value="7"><span class="big">A</span></div>
+      </div>
+      <div class="tx-fonts" id="txFonts"></div>
+      <div class="tx-cols" id="txCols"></div>
+      <div class="tx-stage"><textarea id="txIn" rows="1" maxlength="80" placeholder="Type something" autocapitalize="sentences"></textarea></div>
     </div>
   </div>
   <div class="cam-err hidden" id="camErr">
@@ -758,34 +778,21 @@
   </div>
 </div>
 
-<div id="plans" class="plans hidden">
-  <div class="pl-hero">
-    <img class="pl-boy" src="boy_logo.PNG" alt="" onerror="this.style.display='none'">
-    <button id="plClose" class="pl-x" type="button" aria-label="Close"><svg class="x"><use href="#x-close"/></svg></button>
-    <span class="pl-tag"><svg class="x"><use href="#x-crown"/></svg>PREMIUM</span>
-    <svg class="x pl-deco c" viewBox="0 0 24 24"><use href="#x-crown"/></svg>
-    <svg class="x pl-deco h" viewBox="0 0 24 24"><use href="#x-heart"/></svg>
-    <div class="pl-copy">
-      <h2>Unlock the<br><em>full experience</em></h2>
-      <i class="pl-swoosh"></i>
-      <span class="pl-status hidden" id="plStatus"></span>
-    </div>
+<div id="plans" class="plans pl2 hidden">
+  <button id="plClose" class="pl-x" type="button" aria-label="Close"><svg class="x"><use href="#x-close"/></svg></button>
+  <div class="pl2-top">
+    <div class="pl2-crown"><svg class="x"><use href="#x-crown"/></svg></div>
+    <h2>MIXO <em>Premium</em></h2>
+    <p>Talk to anyone, anywhere, with no limits.</p>
+    <span class="pl-status hidden" id="plStatus"></span>
   </div>
-  <div class="pl-feat">
-    <div class="pl-grid">
-      <div><svg class="x"><use href="#x-inf"/></svg>Unlimited connects</div>
-      <div><svg class="x"><use href="#x-globe"/></svg>Any country</div>
-      <div><svg class="x"><use href="#x-lang"/></svg>Any language</div>
-      <div><svg class="x"><use href="#x-heart"/></svg>Any interest</div>
-      <div class="gold"><svg class="x"><use href="#x-crown"/></svg>Gold crown</div>..
-      <div><svg class="x"><use href="#x-bolt"/></svg>Priority matching</div>
-    </div>
-    <ul class="pl-list">
-      <li><svg class="x"><use href="#x-image"/></svg>Animated card frames and call-screen themes</li>
-      <li><svg class="x"><use href="#x-ff"/></svg>Unlimited rematch and skip</li>
-      <li><svg class="x"><use href="#x-eye"/></svg>See who viewed your card</li>
-      <li><svg class="x"><use href="#x-chat"/></svg>Send 3 messages in a request instead of 1</li>
-    </ul>
+  <div class="pl2-feat">
+    <div><i><svg class="x"><use href="#x-inf"/></svg></i><span>Unlimited connects</span></div>
+    <div><i><svg class="x"><use href="#x-globe"/></svg></i><span>Pick any country</span></div>
+    <div><i><svg class="x"><use href="#x-lang"/></svg></i><span>Pick any language</span></div>
+    <div><i><svg class="x"><use href="#x-heart"/></svg></i><span>Pick any interest</span></div>
+    <div><i><svg class="x"><use href="#x-eye"/></svg></i><span>See who viewed your card</span></div>
+    <div><i><svg class="x"><use href="#x-crown"/></svg></i><span>Gold crown and card frames</span></div>
   </div>
   <div class="pl-cards" id="plCards"></div>
   <button id="plGo" class="pl-go" type="button">CONTINUE WITH YEARLY</button>
@@ -871,5 +878,5 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script src="livefx.js?v=3"></script>
-<script src="app.js?v=57"></script>
+<script src="app.js?v=58"></script>
 </body>
