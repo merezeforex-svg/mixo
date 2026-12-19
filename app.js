@@ -851,7 +851,7 @@ function camReviewFile(file) {
   const rv = $("#camRevVid");
   rv.style.filter = FX_CSS[cam.fx] || "";
   rv.style.objectFit = "contain";
-  rv.onloadedmetadata = () => { rv.style.objectFit = rv.videoWidth / rv.videoHeight > 0.5 ? "contain" : "cover"; };
+  rv.onloadedmetadata = () => { rv.style.objectFit = rv.videoWidth / rv.videoHeight > 0.7 ? "contain" : "cover"; };
   rv.src = cam.url;
   if (cam.vv == null) cam.vv = cam.sound && !cam.reply ? 0 : 1;
   if (cam.sv == null) cam.sv = 1;
@@ -1465,6 +1465,7 @@ async function openList(kind, uid) {
   if (!sb || !uid) return;
   const followers = kind === "followers", box = $("#lsBody"), key = "list:" + kind + ":" + uid;
   $("#lsTitle").textContent = followers ? "Followers" : "Following";
+  $("#lsSub").textContent = "";
   box.dataset.key = key;
   const had = recall(box, key);
   if (!had) box.innerHTML = '<p class="hint"><i class="mx-spin"></i></p>';
@@ -1476,6 +1477,7 @@ async function openList(kind, uid) {
   if (box.dataset.key !== key) return; // another list was opened meanwhile
   if (r.error) { if (!had) box.innerHTML = `<p class="hint">${esc(socialErr(r.error))}</p>`; return; }
   const users = r.data.map((x) => x.p).filter((p) => p && !social.blocked.has(p.id));
+  $("#lsSub").textContent = users.length ? users.length + (followers ? (users.length === 1 ? " follower" : " followers") : " following") : "";
   const html = users.length
     ? users.map((p, i) => `<button type="button" class="lrow" data-i="${i}"><div class="lav" data-av="${esc(p.avatar_url || "")}"></div><div class="ltx"><b>${esc(p.display_name || p.username)}</b><span>@${esc(p.username)}</span></div></button>`).join("")
     : `<p class="hint">${followers ? "No followers yet." : "Not following anyone yet."}</p>`;
@@ -4995,7 +4997,7 @@ function plansRender() {
     `<button type="button" class="pl2-card${p.id === PL.sel ? " on" : ""}" data-id="${p.id}"><span class="pl2-rad"></span><span class="pl2-nm"><b>${p.name}</b><small>${p.id === "yearly" ? p.sub : p.save || p.sub || ""}</small></span>${p.badge ? `<em class="pl2-bd">${p.badge}</em>` : ""}<span class="pl2-pr">$${p.price}</span></button>`
   ).join("");
   const p = PLANS.find((x) => x.id === PL.sel);
-  $("#plGo").textContent = (CX.premium ? "EXTEND WITH " : "CONTINUE WITH ") + p.name.toUpperCase();
+  $("#plGoT").textContent = CX.premium ? "Extend Premium" : "Go Premium";
 }
 $("#plCards").addEventListener("click", (e) => {
   const b = e.target.closest(".pl2-card");
@@ -6062,8 +6064,6 @@ function trFresh(el) {
     const q = e.target.closest("[data-q]"); if (q) { submit(q.dataset.q); return; }
     const t = e.target.closest("[data-id]");
     if (t) {
-      const tv = TABS[tab] === "Top" && t.classList.contains("video") && t.querySelector("video");
-      if (tv && !tv.paused) { tv.muted = false; tv.currentTime = 0; tv.play().catch(() => { tv.muted = true; tv.play().catch(() => {}); }); return; }
       try { openVidCard(t.dataset.id, body._ids || [t.dataset.id]); } catch (er) {}
     }
   };
@@ -7699,4 +7699,30 @@ document.addEventListener("click", (e) => {
 }, true);
 
 // the live camera shows the whole picture too (no zoomed-in look)
-camVid.addEventListener("loadedmetadata", () => { camVid.style.objectFit = camVid.videoWidth / camVid.videoHeight > 0.5 ? "contain" : "cover"; });
+camVid.addEventListener("loadedmetadata", () => { camVid.style.objectFit = "cover"; });
+
+// ---- filter previews use your own face: a small picture from the camera (or your photo), with each filter on top ----
+function fxSnap() {
+  const rev = camEl.classList.contains("rv"), live = rev ? $("#camRevVid") : camVid;
+  let url = "";
+  try {
+    if (live && live.readyState >= 2 && live.videoWidth) {
+      const c = fxSnap.c || (fxSnap.c = document.createElement("canvas"));
+      c.width = c.height = 96;
+      const x = c.getContext("2d"), s = Math.min(live.videoWidth, live.videoHeight), sx = (live.videoWidth - s) / 2, sy = (live.videoHeight - s) * 0.3;
+      x.save();
+      if (!rev && camVid.classList.contains("mirror")) { x.translate(96, 0); x.scale(-1, 1); }
+      x.drawImage(live, sx, sy, s, s, 0, 0, 96, 96);
+      x.restore();
+      url = c.toDataURL("image/jpeg", 0.6);
+    }
+  } catch (e) {}
+  if (!url) url = fxSnap.last || (MIXO.profile && MIXO.profile.avatar_url) || "";
+  if (!url) return;
+  fxSnap.last = url;
+  $$("#fxRow button i").forEach((i) => { i.style.backgroundImage = 'url("' + url + '")'; });
+}
+new MutationObserver(() => {
+  clearInterval(fxSnap.t);
+  if (!$("#camFx").classList.contains("hidden")) { fxSnap(); fxSnap.t = setInterval(fxSnap, 1500); }
+}).observe($("#camFx"), { attributes: true, attributeFilter: ["class"] });
