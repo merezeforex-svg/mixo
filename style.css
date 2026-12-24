@@ -5884,3 +5884,95 @@ button.pp-prev{border:0;background:rgba(10,30,110,.55);padding:5px 12px;border-r
 #plans.pl3 .pl-fine{color:#7f93d6;font-size:13px;margin:10px 0 0}
 /* v59 touch-ups */
 #plans.pl3 .pl-cards{padding:0!important;width:100%!important;max-width:440px!important}
+
+/* filters: the shutter turns into the filter picture; swipe sideways, the middle one is on */
+#cam .cam-row{position:relative}
+#cam .cam-row #camFx{position:absolute!important;left:0;right:0;top:50%;bottom:auto!important;transform:translateY(-50%);z-index:3;padding:0!important;width:auto;grid-column:auto;justify-self:auto;pointer-events:none}
+#cam .cam-row #camFx .fx-row{pointer-events:auto;display:flex;align-items:center;justify-content:flex-start;gap:26px;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;padding:14px calc(50% - 27px)!important;background:none!important;border:0!important;box-shadow:none!important;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 16%,#000 84%,transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 16%,#000 84%,transparent 100%)}
+#cam .cam-row #camFx .fx-row::-webkit-scrollbar{display:none}
+#cam .cam-row #camFx .fx-row button{flex:0 0 54px;width:54px;scroll-snap-align:center;transition:transform .15s}
+#cam .cam-row #camFx .fx-row button span{display:none}
+#cam .cam-row #camFx .fx-row button i{width:54px;height:54px;border-radius:50%;border:2px solid rgba(255,255,255,.7)}
+#cam .cam-row #camFx .fx-row button.cur{transform:scale(1.3)}
+#cam .cam-row #camFx .fx-row button.cur i{border-color:#fff}
+#cam .cam-row #camFx .fx-name{position:absolute;left:0;right:0;top:-18px;text-align:center;font-weight:800;font-size:14px;color:#fff;text-shadow:0 1px 6px rgba(0,0,0,.8);pointer-events:none}
+#cam .cam-row .cam-up{position:relative;z-index:4}
+#fxRow button i{border:2px solid rgba(255,255,255,.65)}
+#fxRow button.on i{border-color:#19c8ff}
+.cam-fx.rv-dock .fx-name{display:none}
+
+/* ===================== v62 ===================== */
+/* filters: plain white circle first (Original), no blurry box, name under the circle */
+#cam .cam-row #camFx,#cam .cam-row #camFx::before,#cam .cam-row #camFx::after{background:none!important;border:0!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+#cam .cam-row #camFx .fx-row button i,#cam .cam-row #camFx .fx-row button.cur i,#fxRow button.on i{box-shadow:none!important}
+#cam .cam-row #camFx .fx-name{top:auto!important;bottom:-8px}
+#fxRow button i.wh{background:#fff;border-color:rgba(255,255,255,.9)}
+
+/* profile: country sits in the middle under the name */
+.loc::after{content:"";flex:0 0 26px}
+
+/* people who viewed your profile: small, simple */
+#pvSheet .pvp{padding:10px 14px calc(var(--bot) + 14px);border-radius:26px 26px 0 0;max-height:62dvh;overflow-y:auto}
+#pvSheet .pv-grip{width:42px;height:5px;margin:2px auto 12px;border-radius:3px;background:rgba(255,255,255,.22)}
+#pvSheet .lrow{padding:8px 12px 8px 8px;margin:0 0 8px;border-radius:18px;gap:11px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);box-shadow:none}
+#pvSheet .lav{width:42px;height:42px;border-width:2px}
+#pvSheet .ltx b{font-size:15px}
+#pvSheet .ltx span{font-size:12.5px}
+
+/* thought bubble over the profile picture */
+.phead{position:relative}
+.note{position:absolute;z-index:6;left:calc(50% + 18px);top:-6px;transform:translateY(-100%);max-width:min(62vw,240px);padding:9px 15px;border-radius:20px 20px 20px 6px;font-size:13.5px;font-weight:700;line-height:1.25;color:#fff;text-align:left;overflow-wrap:anywhere;background:linear-gradient(135deg,#2459ff,#7a3dff 60%,#c04bff);box-shadow:0 8px 24px rgba(70,70,255,.5),inset 0 0 0 1.5px rgba(255,255,255,.3);animation:noteFloat 3.6s ease-in-out infinite;cursor:pointer}
+.note::before{content:"";position:absolute;left:-9px;bottom:-12px;width:14px;height:14px;border-radius:50%;background:#3b4fff;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.3)}
+.note::after{content:"";position:absolute;left:-20px;bottom:-26px;width:8px;height:8px;border-radius:50%;background:#4a4cff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.3)}
+.note.empty{background:rgba(255,255,255,.1);color:#cfe0ff;border:1.5px dashed rgba(180,200,255,.55);box-shadow:none;animation:none}
+.note.empty::before,.note.empty::after{background:rgba(255,255,255,.18);box-shadow:none}
+@keyframes noteFloat{0%,100%{transform:translateY(-100%)}50%{transform:translateY(calc(-100% - 4px))}}
+
+/* switch account: a thin line between accounts, not too much space */
+.scard .arow{padding:11px 4px;border-radius:0;border-bottom:1px solid var(--line);background:none}
+.scard .arow:last-child{border-bottom:0}
+.scard .arow.busy{opacity:.5}
+
+/* Appearance page */
+.thm{display:grid;gap:12px}
+.tcard{display:grid;grid-template-columns:96px 1fr;grid-template-rows:auto auto;gap:2px 14px;align-items:center;text-align:left;padding:12px;border-radius:20px;background:var(--glass);border:1.5px solid var(--line)}
+.tcard.on{border-color:#4d8bff;box-shadow:0 0 0 3px rgba(77,139,255,.22)}
+.tcard.busy{opacity:.6}
+.tcard b{font-size:18px;align-self:end}
+.tcard small{color:var(--muted);font-size:13px;align-self:start}
+.tprev{grid-row:1/3;position:relative;width:96px;height:78px;border-radius:14px;overflow:hidden;border:1px solid rgba(128,128,160,.3)}
+.tprev i{position:absolute;left:10px;right:10px;height:10px;border-radius:5px}
+.tprev i:nth-child(1){top:14px;width:46%;right:auto}
+.tprev i:nth-child(2){top:32px;height:16px}
+.tprev i:nth-child(3){top:56px;height:10px;width:60%;right:auto}
+.t-digital{background:linear-gradient(160deg,#0a1a70,#2a1470 60%,#10084a)}
+.t-digital i:nth-child(1){background:#8a5bff}.t-digital i:nth-child(2){background:rgba(120,150,255,.35)}.t-digital i:nth-child(3){background:#2f6bff}
+.t-dark{background:#0b0b0d}
+.t-dark i:nth-child(1){background:#ffffff}.t-dark i:nth-child(2){background:#1d1d22}.t-dark i:nth-child(3){background:#3a7bff}
+.t-light{background:#f2f4fa}
+.t-light i:nth-child(1){background:#10142f}.t-light i:nth-child(2){background:#fff;box-shadow:0 1px 4px rgba(20,30,80,.18)}.t-light i:nth-child(3){background:#3a7bff}
+
+/* filters: while the carousel is open the middle circle is the button (its own white ring, no glow) */
+#cam.fxon #camRec{opacity:0}
+#cam .cam-row #camFx .fx-row button.cur i{border:3px solid #fff;box-shadow:0 0 0 5px rgba(255,255,255,.28)!important}
+#cam .cam-row #camFx .fx-name{bottom:-24px}
+/* status bubble: one line */
+.note{left:50%!important;transform:translate(-50%,-100%)!important;animation:none!important;width:max-content;max-width:88vw!important;white-space:nowrap!important}
+.note,.note *{white-space:nowrap!important;text-overflow:ellipsis}
+/* camera filters: only the circles, no fade or glow */
+#cam .cam-row #camFx,#cam .cam-row #camFx .fx-row,#cam .cam-fx.rv-dock,#cam .cam-fx.rv-dock .fx-row{-webkit-mask-image:none!important;mask-image:none!important;background:none!important;border:0!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;filter:none!important}
+#cam #camFx::before,#cam #camFx::after,#cam #camFx .fx-row::before,#cam #camFx .fx-row::after{display:none!important}
+#cam .cam-row #camFx .fx-row button i,#cam .cam-row #camFx .fx-row button.cur i{box-shadow:none!important}
+
+/* status bubble: up to 3 lines, tail pointing down to the photo */
+.note{top:-14px!important;max-width:min(66vw,250px)!important;white-space:normal!important;text-align:center!important;overflow:visible!important}
+.note span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:normal!important;overflow-wrap:anywhere;line-height:1.25}
+.note::before{left:calc(50% - 7px)!important;bottom:-10px!important}
+.note::after{left:calc(50% - 4px)!important;bottom:-21px!important}
+/* loading circle */
+#saveLoad{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;background:rgba(5,6,52,.85)}
+#saveLoad i{width:52px;height:52px;border-radius:50%;border:4px solid rgba(255,255,255,.18);border-top-color:#9a7cff;animation:spin .8s linear infinite}
+html[data-theme="dark"] #saveLoad{background:rgba(0,0,0,.85)}
+html[data-theme="dark"] #saveLoad i{border-color:#fff3;border-top-color:#fff}
+html[data-theme="light"] #saveLoad{background:rgba(255,255,255,.9)}
+html[data-theme="light"] #saveLoad i{border-color:#0002;border-top-color:#000}

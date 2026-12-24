@@ -12,12 +12,13 @@
 <link rel="icon" type="image/png" sizes="48x48" href="favicon-48.png">
 <link rel="manifest" href="manifest.webmanifest">
 <title>MIXO</title>
-<link rel="preconnect" href="https://jnmfvroicwqpbvdzbpsb.supabase.co" crossorigin>
+<link rel="preconnect" href="https://xgjhusjdlimpjujtwxaz.supabase.co" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,800;1,8..60,400&display=swap" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@1,700;1,800;1,900&family=Roboto:wght@500;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=59">
+<script>try{var __t=localStorage.getItem("mixo_theme")||"digital";document.documentElement.setAttribute("data-theme",__t);if(__t!=="digital"){var __c=localStorage.getItem("mixo_tcss_"+__t);if(__c){var __s=document.createElement("style");__s.id="themeCss";__s.textContent=__c;document.head.appendChild(__s)}}}catch(e){}</script>
+<link rel="stylesheet" href="style.css?v=71">
 </head>
 <body>
 
@@ -160,6 +161,7 @@
 <symbol id="s-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M9.3 9.5a2.8 2.8 0 1 1 4.2 2.4c-.9.5-1.5 1.1-1.5 2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="16.8" r="1.2" fill="currentColor" stroke="none"/></symbol>
 <symbol id="s-doc" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 11h7M9 14.5h7M9 18h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
 <symbol id="s-privacy" viewBox="0 0 24 24"><path d="M12 2.5 20 6v6c0 4.8-3.3 8.4-8 9.5C7.3 20.4 4 16.8 4 12V6z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 12.2l2.5 2.5 4.6-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="s-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor"/></symbol>
 <symbol id="s-switch" viewBox="0 0 24 24"><path d="M4 8h15M15.5 4.5 19 8l-3.5 3.5M20 16H5M8.5 12.5 5 16l3.5 3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="s-logout" viewBox="0 0 24 24"><path d="M9 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M10 12h10M16.5 8.5 20 12l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="s-chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -214,6 +216,10 @@
         <input type="email" name="email" autocomplete="email">
         <label><span class="ib"><svg class="ic"><use href="#i-lock"/></svg></span>Password</label>
         <div class="pw"><input type="password" name="password" autocomplete="new-password"><button type="button" class="eye" aria-label="Show password"><svg class="ic"><use href="#i-eyeoff"/></svg></button></div>
+        <label>Date of birth (private)</label>
+        <input type="date" name="dob">
+        <label>Gender (private)</label>
+        <select name="gender"><option value="">Choose</option><option>Female</option><option>Male</option><option>Other</option><option>Prefer not to say</option></select>
         <button class="btn" type="submit">Create account<span class="go"><svg class="ic"><use href="#i-chev"/></svg></span></button>
       </form>
 
@@ -280,6 +286,7 @@
         <img class="bimg hidden" id="pBannerImg" alt="">
       </div>
       <div class="phead">
+        <div class="note hidden" id="pNote"></div>
         <div class="pav" id="pAvatar">M</div>
         <h2 id="pName">Your name</h2>
         <p class="puser" id="pUser">@username</p>
@@ -306,6 +313,7 @@
         <button class="back right" id="cMore" aria-label="More"><svg class="ic moreic"><use href="#i-more"/></svg></button>
       </div>
       <div class="phead">
+        <div class="note hidden" id="cNote"></div>
         <div class="pav" id="cAvatar">M</div>
         <h2 id="cName">Name</h2>
         <p class="puser" id="cUser">@username</p>
@@ -399,6 +407,7 @@
         <button type="button" class="pp-row" id="ppMore"><svg class="ic"><use href="#i-filter"/></svg><span>More options</span><em id="ppMoreT">Comments on</em><svg class="ic chev"><use href="#i-chev"/></svg></button>
         <button type="button" class="pp-row" id="ppShare"><svg class="ic"><use href="#i-share"/></svg><span>Share link after posting</span><em id="ppShareT">Off</em></button>
       </div>
+      <label class="mature"><input type="checkbox" id="ppMature">18+ content (hidden from under-18s)</label>
       <p id="postMsg" class="msg"></p>
       <div class="pp-bar">
         <button type="button" class="pbtn line" id="postCancel">Cancel</button>
@@ -470,6 +479,9 @@
       <input name="display_name" maxlength="30" autocomplete="off">
       <label>Bio</label>
       <textarea name="bio" maxlength="100" rows="2"></textarea>
+      <label>What are you up to?</label>
+      <input name="status" maxlength="60" autocomplete="off" placeholder="Share what you are up to">
+      <p class="tcount" id="stCount">0/60</p>
       <label>Link</label>
       <input name="link" maxlength="100" autocomplete="off" inputmode="url" placeholder="yourwebsite.com">
       <label>Country</label>
@@ -543,6 +555,7 @@
     <button type="button" class="srow" data-pg="private"><svg class="ic"><use href="#s-lock"/></svg><span>Private Account</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
     <button type="button" class="srow" data-pg="activity"><svg class="ic"><use href="#s-bars"/></svg><span>Activity Center</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
     <button type="button" class="srow" data-pg="audience"><svg class="ic"><use href="#s-people"/></svg><span>Audience Control</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
+    <button type="button" class="srow" data-pg="appearance"><svg class="ic"><use href="#s-theme"/></svg><span>Appearance</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
     <button type="button" class="srow" data-pg="language"><svg class="ic"><use href="#s-globe"/></svg><span>Language</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
     <button type="button" class="srow" data-pg="space"><svg class="ic"><use href="#s-broom"/></svg><span>Free Up Space</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
     <button type="button" class="srow" data-pg="data"><svg class="ic"><use href="#s-download"/></svg><span>Save Data</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
@@ -780,28 +793,37 @@
   </div>
 </div>
 
-<div id="plans" class="plans pl3 hidden">
-  <div class="pl3-hero">
-    <img class="pl3-boy" src="boy_logo.PNG" alt="" onerror="this.style.display='none'">
+<div id="plans" class="plans hidden">
+  <div class="pl-hero">
+    <img class="pl-boy" src="boy_logo.PNG" alt="" onerror="this.style.display='none'">
     <button id="plClose" class="pl-x" type="button" aria-label="Close"><svg class="x"><use href="#x-close"/></svg></button>
-    <div class="pl3-brand">
-      <svg class="pl3-crown" viewBox="0 0 24 24"><use href="#x-crown"/></svg>
-      <div class="pl3-logo">MIXO<i></i></div>
-      <span class="pl3-pill"><svg viewBox="0 0 24 24"><use href="#x-crown"/></svg>Premium</span>
-      <small>TALK &bull; CONNECT &bull; EXPLORE</small>
+    <span class="pl-tag"><svg class="x"><use href="#x-crown"/></svg>PREMIUM</span>
+    <svg class="x pl-deco c" viewBox="0 0 24 24"><use href="#x-crown"/></svg>
+    <svg class="x pl-deco h" viewBox="0 0 24 24"><use href="#x-heart"/></svg>
+    <div class="pl-copy">
+      <h2>Unlock the<br><em>full experience</em></h2>
+      <i class="pl-swoosh"></i>
       <span class="pl-status hidden" id="plStatus"></span>
     </div>
   </div>
-  <div class="pl2-feat">
-    <div><i><svg class="x"><use href="#x-inf"/></svg></i><span>Unlimited connects</span></div>
-    <div><i><svg class="x"><use href="#x-globe"/></svg></i><span>Pick any country</span></div>
-    <div><i><svg class="x"><use href="#x-lang"/></svg></i><span>Pick any language</span></div>
-    <div><i><svg class="x"><use href="#x-heart"/></svg></i><span>Pick any interest</span></div>
-    <div><i><svg class="x"><use href="#x-eye"/></svg></i><span>See who viewed your card</span></div>
-    <div><i><svg class="x"><use href="#x-crown"/></svg></i><span>Gold crown and card frames</span></div>
+  <div class="pl-feat">
+    <div class="pl-grid">
+      <div><svg class="x"><use href="#x-inf"/></svg>Unlimited connects</div>
+      <div><svg class="x"><use href="#x-globe"/></svg>Any country</div>
+      <div><svg class="x"><use href="#x-lang"/></svg>Any language</div>
+      <div><svg class="x"><use href="#x-heart"/></svg>Any interest</div>
+      <div class="gold"><svg class="x"><use href="#x-crown"/></svg>Gold crown</div>..
+      <div><svg class="x"><use href="#x-bolt"/></svg>Priority matching</div>
+    </div>
+    <ul class="pl-list">
+      <li><svg class="x"><use href="#x-image"/></svg>Animated card frames and call-screen themes</li>
+      <li><svg class="x"><use href="#x-ff"/></svg>Unlimited rematch and skip</li>
+      <li><svg class="x"><use href="#x-eye"/></svg>See who viewed your card</li>
+      <li><svg class="x"><use href="#x-chat"/></svg>Send 3 messages in a request instead of 1</li>
+    </ul>
   </div>
   <div class="pl-cards" id="plCards"></div>
-  <button id="plGo" class="pl-go pl3-go" type="button"><svg viewBox="0 0 24 24"><use href="#x-crown"/></svg><span id="plGoT">Go Premium</span></button>
+  <button id="plGo" class="pl-go" type="button">CONTINUE WITH YEARLY</button>
   <p class="pl-fine">Cancel anytime.</p>
 </div>
 
@@ -884,5 +906,5 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script src="livefx.js?v=3"></script>
-<script src="app.js?v=59"></script>
+<script src="app.js?v=76"></script>
 </body>
