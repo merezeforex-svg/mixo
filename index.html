@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#06123a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MIXO">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="48x48" href="favicon-48.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>MIXO</title>
+<link rel="preconnect" href="https://xgjhusjdlimpjujtwxaz.supabase.co" crossorigin>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,800;1,8..60,400&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@1,700;1,800;1,900&family=Roboto:wght@500;700;800&display=swap" rel="stylesheet">
+<script>try{var __t=localStorage.getItem("mixo_theme")||"digital";document.documentElement.setAttribute("data-theme",__t);if(__t!=="digital"){var __c=localStorage.getItem("mixo_tcss_"+__t);if(__c){var __s=document.createElement("style");__s.id="themeCss";__s.textContent=__c;document.head.appendChild(__s)}}}catch(e){}</script>
+<link rel="stylesheet" href="style.css?v=71">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<linearGradient id="starGold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff0a8"/><stop offset=".55" stop-color="#ffc83a"/><stop offset="1" stop-color="#ff9d1a"/></linearGradient>
+<linearGradient id="cxo" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2f6bff"/><stop offset="1" stop-color="#ff3a5e"/></linearGradient>
+<linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9a7bff"/><stop offset="1" stop-color="#2a5bff"/></linearGradient>
+<linearGradient id="hg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8ff4ff"/><stop offset=".55" stop-color="#2f8bff"/><stop offset="1" stop-color="#1237d6"/></linearGradient>
+<radialGradient id="eg" cx=".35" cy=".3" r=".85"><stop offset="0" stop-color="#8ff4ff"/><stop offset=".5" stop-color="#2f8bff"/><stop offset="1" stop-color="#0b2a9a"/></radialGradient>
+<linearGradient id="cbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4aa8ff"/><stop offset=".55" stop-color="#2a4dff"/><stop offset="1" stop-color="#5a2bd8"/></linearGradient>
+<linearGradient id="crg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff5a7a"/><stop offset="1" stop-color="#d81848"/></linearGradient>
+</defs>
+<symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/></symbol>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 11 12 3.5 20.5 11v8.2a1.3 1.3 0 0 1-1.3 1.3H15v-5.5H9v5.5H4.8a1.3 1.3 0 0 1-1.3-1.3z"/></symbol>
+<symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4 5h16a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-9.5L6 20.5V17H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 5z"/><path d="M7.5 10h9M7.5 13h5"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-explore" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></symbol>
+<symbol id="i-connect" viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.8"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></symbol>
+<symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.5S3.5 15.5 3.5 9.2A4.7 4.7 0 0 1 12 6.8a4.7 4.7 0 0 1 8.5 2.4C20.5 15.5 12 20.5 12 20.5z"/></symbol>
+<symbol id="i-love" viewBox="0 0 24 24"><path d="M12 20.5S3.5 15.5 3.5 9.2A4.7 4.7 0 0 1 12 6.8a4.7 4.7 0 0 1 8.5 2.4C20.5 15.5 12 20.5 12 20.5z" fill="url(#hg)" stroke="none"/><path d="M6.2 9.2a3 3 0 0 1 2.6-2" fill="none" stroke="#fff" stroke-opacity=".85" stroke-width="1.4" stroke-linecap="round"/></symbol>
+<symbol id="i-comment" viewBox="0 0 24 24"><path d="M12 3.5c4.7 0 8.5 3.2 8.5 7.2S16.7 18 12 18c-1 0-1.9-.1-2.8-.4L5 20l1-3.6c-1.7-1.3-2.5-3.4-2.5-5.7 0-4 3.8-7.2 8.5-7.2z"/></symbol>
+<symbol id="i-fwd" viewBox="0 0 24 24"><path d="M14.5 5 21 11.2l-6.5 6.3v-3.6c-4.6-.1-7.6 1.3-10.5 4.6.6-5.6 4-9.4 10.5-9.9z"/></symbol>
+<symbol id="i-share" viewBox="0 0 24 24"><path d="M21 3 10.5 13.5M21 3l-6.5 18-4-7.5L3 9.5z"/></symbol>
+<symbol id="i-save" viewBox="0 0 24 24"><path d="M6.5 3.5h11a1 1 0 0 1 1 1V21L12 16.8 5.5 21V4.5a1 1 0 0 1 1-1z"/></symbol>
+<symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5.5l11-2V16"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
+<symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="5.5" width="13" height="13" rx="3"/><path d="m16 10.5 5-3v9l-5-3z"/></symbol>
+<symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17 5-4.5 4 3.5 3-2.5 4.5 4"/></symbol>
+<symbol id="i-topic" viewBox="0 0 24 24"><path d="M9 4 7.5 20M16.5 4 15 20M4.5 9h16M3.5 15h16"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+<symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="3"/><path d="m4 8 8 6 8-6"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="3"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5c2 0 3.7.7 5.2 1.7M21.5 12S18 18.5 12 18.5c-2 0-3.7-.7-5.2-1.7"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/></symbol>
+<symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+<symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.3"/><path d="M2.8 19.5a6.2 6.2 0 0 1 12.4 0"/><circle cx="17" cy="9.5" r="2.5"/><path d="M16.5 14.2a5 5 0 0 1 4.7 5"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+<symbol id="i-filter" viewBox="0 0 24 24"><path d="M3.5 7h9M17.5 7h3M3.5 17h3M11.5 17h9"/><circle cx="15" cy="7" r="2.5"/><circle cx="9" cy="17" r="2.5"/></symbol>
+<symbol id="i-gift" viewBox="0 0 24 24"><rect x="3.5" y="9" width="17" height="4" rx="1.2"/><path d="M5 13v7h14v-7M12 9v11M12 9c-3 0-4.8-1-4.8-2.6A2 2 0 0 1 9 4.5C10.8 4.5 12 7 12 9zm0 0c3 0 4.8-1 4.8-2.6A2 2 0 0 0 15 4.5C13.2 4.5 12 7 12 9z"/></symbol>
+<symbol id="i-crown" viewBox="0 0 24 24"><path d="m3.5 8 4.5 4 4-6.5 4 6.5 4.5-4-1.7 10.5H5.2z"/><path d="M5.5 21h13"/></symbol>
+<symbol id="i-flip" viewBox="0 0 24 24"><path d="M4 11a8 8 0 0 1 14-4l2 2M20 13a8 8 0 0 1-14 4l-2-2"/><path d="M20 4v5h-5M4 20v-5h5"/></symbol>
+<symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5.5 13.5H11L10 21l8-10.5h-5.5z"/></symbol>
+<symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 1.5M9.5 3h5"/></symbol>
+<symbol id="i-fx" viewBox="0 0 24 24"><circle cx="9" cy="9" r="5.2"/><circle cx="15.5" cy="9.5" r="5.2"/><circle cx="12" cy="15.5" r="5.2"/></symbol>
+<symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l.9 12.5h9.2L17.5 7M10 11v5.5M14 11v5.5"/></symbol>
+<symbol id="i-cmreply" viewBox="0 0 24 24"><path d="M9.5 6.5 4.5 11.5l5 5M4.5 11.5h8.2a6.3 6.3 0 0 1 6.3 6.3v.7"/></symbol>
+<symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.8-6.5-11a6.5 6.5 0 0 1 13 0c0 5.2-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></symbol>
+<symbol id="i-earth" viewBox="0 0 48 48">
+  <circle cx="24" cy="24" r="19" fill="url(#eg)" stroke="none"/>
+  <g fill="none" stroke="#e6f9ff" stroke-width="1.7" stroke-linecap="round" stroke-opacity=".92">
+    <circle cx="24" cy="24" r="19"/><ellipse cx="24" cy="24" rx="8.5" ry="19"/>
+    <path d="M24 5v38M5 24h38M8.2 14h31.6M8.2 34h31.6"/>
+  </g>
+  <path d="M12.5 13.5a15.5 15.5 0 0 1 8-5.6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-opacity=".7"/>
+</symbol>
+<symbol id="i-sendc" viewBox="0 0 24 24"><path d="M3.4 10.9 20.2 3.5c1-.45 2 .55 1.55 1.55L14.4 20.9c-.5 1.05-2 .95-2.3-.2l-1.45-5.35-5.35-1.45c-1.15-.3-1.25-1.8-.2-2.3z" fill="currentColor" stroke="none"/><path d="M10.7 15.1 21 4.2" fill="none" stroke="#050b2e" stroke-width="1.6" stroke-linecap="round" opacity=".55"/><path d="M2.4 17.5h3.6M3.6 20.4h2.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" opacity=".7"/></symbol>
+<symbol id="i-mega" viewBox="0 0 24 24"><path d="M3.5 10v4h3.2l7.3 4.2V5.8L6.7 10z"/><path d="M16.8 9.3a4 4 0 0 1 0 5.4M19.2 6.8a7.4 7.4 0 0 1 0 10.4M6.6 14l1.2 5"/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3 10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5L3 9.5z"/></symbol>
+<symbol id="i-flag" viewBox="0 0 24 24"><path d="M5.5 21.5V3.5"/><path d="M5.5 4.6c3-1.9 5.6-1.9 8 0s5 1.9 6 .8v8.2c-1 1.1-3.5 1.1-6-.8s-5-1.9-8 0z" fill="currentColor" fill-opacity=".28" stroke-linejoin="round"/></symbol>
+<symbol id="i-block" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></symbol>
+<symbol id="i-feet" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><g transform="translate(8 10.5) rotate(-12) scale(.58)"><circle cx="-3.6" cy="3.4" r="1.25"/><circle cx="-1.3" cy="1.6" r="1.3"/><circle cx="1.5" cy="1.6" r="1.3"/><circle cx="3.7" cy="3.4" r="1.2"/><ellipse cx="0" cy="9.4" rx="4.3" ry="5"/><ellipse cx="0" cy="18.8" rx="2.9" ry="3.2"/></g><g transform="translate(16.5 1.2) rotate(12) scale(.58)"><circle cx="-3.6" cy="3.4" r="1.25"/><circle cx="-1.3" cy="1.6" r="1.3"/><circle cx="1.5" cy="1.6" r="1.3"/><circle cx="3.7" cy="3.4" r="1.2"/><ellipse cx="0" cy="9.4" rx="4.3" ry="5"/><ellipse cx="0" cy="18.8" rx="2.9" ry="3.2"/></g></g></symbol>
+<symbol id="i-call" viewBox="0 0 24 24"><path d="M6.6 3.4 9.2 3l1.6 4.3-2.1 1.5a11.5 11.5 0 0 0 6.5 6.5l1.5-2.1 4.3 1.6-.4 2.6a2.6 2.6 0 0 1-2.6 2.2A15.6 15.6 0 0 1 4.4 6a2.6 2.6 0 0 1 2.2-2.6z"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="currentColor" stroke-linejoin="round"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5" width="4" height="14" rx="1.2" fill="currentColor" stroke="none"/><rect x="13.5" y="5" width="4" height="14" rx="1.2" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 7.5 3 3"/></symbol>
+<symbol id="i-funnel" viewBox="0 0 24 24"><path d="M3.5 5h17l-6.5 7.5V19l-4 1.5v-8z" fill="currentColor" fill-opacity=".25"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.2 2"/></symbol>
+<symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3.5 2.8 19.5h18.4z" fill="currentColor" fill-opacity=".2"/><path d="M12 10v4.5M12 17.2v.1"/></symbol>
+<symbol id="i-userplus" viewBox="0 0 24 24"><circle cx="9.5" cy="8" r="3.6"/><path d="M3 20a6.5 6.5 0 0 1 12 -3M18 9v6M15 12h6"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.4 3 8 7.5 9.5 4.5-1.5 7.5-5.1 7.5-9.5V6z"/><path d="m9 12 2.2 2.2L15.5 10"/></symbol>
+<symbol id="i-skip" viewBox="0 0 24 24"><path d="M5 5.5v13l9-6.5zM18 5.5v13"/></symbol>
+<symbol id="x-feet" viewBox="0 0 24 24"><g transform="translate(7.200 14) rotate(-8) scale(.92)"><path d="M0-3C2.600-3 3.400-.5 3 2c-.2 1.600-.8 2.400-.8 4 0 1.800-1 2.600-2.200 2.600-1.400 0-2.200-1.200-2.200-2.800 0-1.600-1-2.800-1-4.800C-3.200-1.600-2.600-3 0-3z"/><circle cx="2.100" cy="-4.700" r="1.250"/><circle cx="-.2" cy="-5.400" r=".85"/><circle cx="-1.900" cy="-4.700" r=".8"/><circle cx="-3.100" cy="-3.600" r=".7"/><circle cx="-3.700" cy="-2.300" r=".6"/></g><g transform="translate(16.800 10) rotate(8) scale(-.92 .92)"><path d="M0-3C2.600-3 3.400-.5 3 2c-.2 1.600-.8 2.400-.8 4 0 1.800-1 2.600-2.200 2.600-1.400 0-2.200-1.200-2.200-2.800 0-1.600-1-2.800-1-4.800C-3.200-1.600-2.600-3 0-3z"/><circle cx="2.100" cy="-4.700" r="1.250"/><circle cx="-.2" cy="-5.400" r=".85"/><circle cx="-1.900" cy="-4.700" r=".8"/><circle cx="-3.100" cy="-3.600" r=".7"/><circle cx="-3.700" cy="-2.300" r=".6"/></g></symbol>
+<symbol id="x-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+<symbol id="x-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></symbol>
+<symbol id="x-crown" viewBox="0 0 24 24"><path d="M3.5 8.5 8 12.5l4-7 4 7 4.5-4-1.8 10H5.3z"/><path d="M5.6 21h12.8"/></symbol>
+<symbol id="x-inf" viewBox="0 0 24 24"><path d="M12 12c-2-3-3.5-4-5.5-4a4 4 0 1 0 0 8c2 0 3.5-1 5.5-4zm0 0c2 3 3.500 4 5.500 4a4 4 0 1 0 0-8c-2 0-3.500 1-5.500 4z"/></symbol>
+<symbol id="x-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18M4.500 7.500h15M4.500 16.500h15"/></symbol>
+<symbol id="x-lang" viewBox="0 0 24 24"><path d="M3.500 6h9M8 4v2M5.500 6c.5 4 3.500 7 6.500 8.500M11 6c-.5 3-3 6-6.500 8M12.500 20l4-9 4 9M14 17h5"/></symbol>
+<symbol id="x-heart" viewBox="0 0 24 24"><path d="M12 20s-8-4.800-8-10.200A4.300 4.300 0 0 1 12 7a4.300 4.300 0 0 1 8 2.800C20 15.200 12 20 12 20z"/></symbol>
+<symbol id="x-bolt" viewBox="0 0 24 24"><path d="M13 3 5 13.500h6L10 21l9-11.500h-6z"/></symbol>
+<symbol id="x-image" viewBox="0 0 24 24"><rect x="3.500" y="4.500" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.500"/><path d="m4 17 5-4.500 3.500 3 3-2.500 4.500 4"/></symbol>
+<symbol id="x-ff" viewBox="0 0 24 24"><path d="M4 5.500v13l8-6.500zM12.500 5.500v13l8-6.500z"/></symbol>
+<symbol id="x-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11a6.500 6.500 0 0 0 13 0M12 17.500V21M9 21h6"/></symbol>
+<symbol id="x-eye" viewBox="0 0 24 24"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="x-chat" viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4.500 3.500V17H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></symbol>
+<symbol id="x-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+<symbol id="x-check" viewBox="0 0 24 24"><path d="m5 12.500 4.500 4.500L19 7"/></symbol>
+<symbol id="x-phone" viewBox="0 0 24 24"><path d="M6.500 3.500h3l1.500 4-2 1.500a11 11 0 0 0 6 6l1.500-2 4 1.500v3a2 2 0 0 1-2 2A15.500 15.500 0 0 1 4.500 5.500a2 2 0 0 1 2-2z"/></symbol>
+<symbol id="x-lock" viewBox="0 0 24 24"><rect x="5" y="10.500" width="14" height="10" rx="2.500"/><path d="M8 10.500V8a4 4 0 0 1 8 0v2.500"/></symbol>
+<symbol id="x-pin" viewBox="0 0 24 24"><path d="M12 21s-6.500-5.800-6.500-11A6.500 6.500 0 0 1 18.500 10c0 5.200-6.500 11-6.500 11z"/><circle cx="12" cy="10" r="2.300"/></symbol>
+<symbol id="x-star" viewBox="0 0 24 24"><path d="M12 3l2.200 6.300L21 12l-6.800 2.700L12 21l-2.200-6.300L3 12l6.800-2.700z"/></symbol>
+<symbol id="x-gaming" viewBox="0 0 24 24"><path d="M7 8h10a4.500 4.500 0 0 1 4.400 5.400l-.8 3.600a2.400 2.400 0 0 1-4 1.200L14.500 16h-5l-2.100 2.200a2.400 2.400 0 0 1-4-1.200l-.8-3.600A4.500 4.500 0 0 1 7 8z"/><path d="M8 10.500v3M6.500 12h3M15.500 11.200h.01M17.500 13.200h.01"/></symbol>
+<symbol id="x-music" viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.500" cy="18" r="2.500"/><circle cx="16.500" cy="16" r="2.500"/></symbol>
+<symbol id="x-adventures" viewBox="0 0 24 24"><path d="m3 19 6-11 4 6 2.500-3.500L21 19z"/><path d="m9 8 1.800 3"/></symbol>
+<symbol id="x-movies" viewBox="0 0 24 24"><path d="M3.500 10h17v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="m3.800 6.600 15.400-3 .8 3.700-15.400 3zM8.500 5.500l2 3.500M13 4.600l2 3.500"/></symbol>
+<symbol id="x-sports" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M12 3.500v17M3.500 12h17M6 6c3 3 3 9 0 12M18 6c-3 3-3 9 0 12"/></symbol>
+<symbol id="x-fitness" viewBox="0 0 24 24"><path d="M6.500 8v8M17.500 8v8M3.500 10v4M20.500 10v4M6.500 12h11"/></symbol>
+<symbol id="x-travel" viewBox="0 0 24 24"><path d="M21 4 10 14M21 4l-6 17-3.500-7L4.500 10.500z"/></symbol>
+<symbol id="x-food" viewBox="0 0 24 24"><path d="M3.500 11.500h17c0 5-3.800 8-8.500 8s-8.500-3-8.500-8zM9 4v4M12.500 3.500v5M16 4v4"/></symbol>
+<symbol id="x-art" viewBox="0 0 24 24"><path d="M12 3.500a8.500 8.500 0 1 0 0 17c1.400 0 2-1 1.500-2.200-.6-1.300.2-2.800 1.800-2.800H17a3.500 3.500 0 0 0 3.500-3.500C20.500 6.800 16.800 3.500 12 3.500z"/><path d="M8 10.500h.01M12 7.500h.01M16 10h.01"/></symbol>
+<symbol id="x-tech" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/><rect x="10" y="10" width="4" height="4"/><path d="M10 3.500V7M14 3.500V7M10 17v3.500M14 17v3.500M3.500 10H7M3.500 14H7M17 10h3.500M17 14h3.500"/></symbol>
+<symbol id="x-books" viewBox="0 0 24 24"><path d="M5 4.500h10a2 2 0 0 1 2 2V20H7a2 2 0 0 1-2-2zM5 18a2 2 0 0 1 2-2h10M9 8.500h5"/></symbol>
+<symbol id="x-anime" viewBox="0 0 24 24"><path d="M12 3l2.200 6.300L21 12l-6.800 2.700L12 21l-2.200-6.300L3 12l6.800-2.700z"/><path d="M19 3.500v3M17.500 5h3"/></symbol>
+<symbol id="x-fashion" viewBox="0 0 24 24"><path d="M12 7.500a2.200 2.200 0 1 0-2.200-2.200M12 7.500v2L3.500 16a1.800 1.800 0 0 0 1.200 3.200h14.600A1.800 1.800 0 0 0 20.500 16L12 9.500"/></symbol>
+<symbol id="x-pets" viewBox="0 0 24 24"><path d="M12 12.500c-3 0-5.500 2.500-5.500 5 0 1.500 1.200 2 2.500 2 1 0 2-.5 3-.5s2 .5 3 .5c1.300 0 2.500-.5 2.500-2 0-2.500-2.500-5-5.500-5z"/><circle cx="6" cy="10.500" r="1.600"/><circle cx="9.500" cy="6.500" r="1.600"/><circle cx="14.500" cy="6.500" r="1.600"/><circle cx="18" cy="10.500" r="1.600"/></symbol>
+<symbol id="x-photography" viewBox="0 0 24 24"><path d="M4 8h3l1.500-2.500h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.500"/></symbol>
+<symbol id="x-cars" viewBox="0 0 24 24"><path d="m4 15 1.600-5.200A2 2 0 0 1 7.500 8.500h9a2 2 0 0 1 1.900 1.300L20 15M3 15h18v3.500H3zM6.500 18.500V20M17.500 18.500V20M7.500 16.800h.01M16.500 16.800h.01"/></symbol>
+<symbol id="x-comedy" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M8.500 14a4 4 0 0 0 7 0M9 9.500h.01M15 9.500h.01"/></symbol>
+<symbol id="x-dance" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><path d="M12 7.500v6M12 9.500l-4 2.500M12 9.500l4-1.500M12 13.500l-3.500 6.500M12 13.500l4 2 1 4"/></symbol>
+<symbol id="x-science" viewBox="0 0 24 24"><path d="M9.500 3.500h5M10.500 3.500v6L5 19a1.500 1.500 0 0 0 1.300 2.200h11.400A1.500 1.500 0 0 0 19 19l-5.500-9.500v-6M7.500 15h9"/></symbol>
+<symbol id="x-languages" viewBox="0 0 24 24"><path d="M3.500 6h9M8 4v2M5.500 6c.5 4 3.500 7 6.500 8.500M11 6c-.5 3-3 6-6.500 8M12.500 20l4-9 4 9M14 17h5"/></symbol>
+<symbol id="x-business" viewBox="0 0 24 24"><rect x="3.500" y="7.500" width="17" height="12" rx="2"/><path d="M9 7.500V6a1.500 1.500 0 0 1 1.500-1.500h3A1.500 1.500 0 0 1 15 6v1.500M3.500 12.500h17"/></symbol>
+<symbol id="x-cooking" viewBox="0 0 24 24"><path d="M7 14.500a3.800 3.800 0 0 1-.5-7.500 4.500 4.500 0 0 1 8.800-.5A3.800 3.800 0 0 1 17 14.500V19H7zM7 17h10"/></symbol>
+<symbol id="x-nature" viewBox="0 0 24 24"><path d="M5 19c0-9 5-14 15-14 0 10-5 15-14 15M5 19l8-8"/></symbol>
+<symbol id="x-spirituality" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.500"/><path d="M12 3v2.500M12 18.500V21M3 12h2.500M18.500 12H21M5.600 5.600l1.800 1.800M16.600 16.600l1.800 1.800M5.600 18.400l1.800-1.800M16.600 7.400l1.800-1.800"/></symbol>
+<symbol id="chat-art" viewBox="0 0 440 300">
+  <ellipse cx="220" cy="238" rx="200" ry="36" fill="none" stroke="#3a6bff" stroke-opacity=".35" stroke-width="2"/>
+  <ellipse cx="220" cy="238" rx="150" ry="26" fill="none" stroke="#7a4bff" stroke-opacity=".5" stroke-width="2"/>
+  <ellipse cx="220" cy="236" rx="100" ry="18" fill="#2a4dff" fill-opacity=".25" stroke="#5ab0ff" stroke-width="2.5"/>
+  <path d="M252 96h68a38 38 0 0 1 38 38v34a38 38 0 0 1-38 38h-6l22 34-52-34h-32a38 38 0 0 1-38-38v-34a38 38 0 0 1 38-38z" fill="url(#crg)" opacity=".92"/>
+  <path d="M130 78h100a42 42 0 0 1 42 42v38a42 42 0 0 1-42 42h-52l-34 30 6-30h-20a42 42 0 0 1-42-42v-38a42 42 0 0 1 42-42z" fill="url(#cbg)" stroke="#9ad4ff" stroke-width="3"/>
+  <circle cx="142" cy="139" r="10" fill="#eef4ff"/><circle cx="180" cy="139" r="10" fill="#eef4ff"/><circle cx="218" cy="139" r="10" fill="#eef4ff"/>
+  <g stroke-linecap="round" stroke-width="7" fill="none"><path d="M84 66 64 54M76 90 48 84" stroke="#2fb4ff"/><path d="M350 62 372 46M358 88 386 80" stroke="#ff3a5e"/></g>
+</symbol>
+<symbol id="s-shield" viewBox="0 0 24 24"><path d="M12 2.5 20 6v6c0 4.8-3.3 8.4-8 9.5C7.3 20.4 4 16.8 4 12V6z" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="9" y="10.5" width="6" height="5" rx="1" fill="currentColor" stroke="none"/><path d="M10.2 10.5V9a1.8 1.8 0 0 1 3.6 0v1.5" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+<symbol id="s-share" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="18" cy="5.5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="18.5" r="2.6"/><path d="M8.3 10.8 15.7 6.7M8.3 13.2l7.4 4.1"/></g></symbol>
+<symbol id="s-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10.5" rx="2.5" fill="currentColor" stroke="none"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="15.2" r="1.5" fill="#06143f" stroke="none"/></symbol>
+<symbol id="s-bars" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><rect x="4" y="13" width="4" height="7" rx="1"/><rect x="10" y="9" width="4" height="11" rx="1"/><rect x="16" y="4" width="4" height="16" rx="1"/></g></symbol>
+<symbol id="s-people" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="9" cy="8" r="3.2"/><path d="M2.5 19c0-3.6 2.9-5.8 6.5-5.8s6.5 2.2 6.5 5.8z"/><circle cx="17" cy="9" r="2.6" opacity=".8"/><path d="M16 13.3c3.2-.2 5.5 1.7 5.5 4.7H17.5z" opacity=".8"/></g></symbol>
+<symbol id="s-globe" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="3.8" ry="9"/><path d="M3.5 9h17M3.5 15h17"/></g></symbol>
+<symbol id="s-broom" viewBox="0 0 24 24"><path d="M18.5 3.5 11 11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M10.2 10.2c-3 .4-5.2 3.1-5.6 7.3l-.8 3h9c3 0 3-4 1.5-6z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="s-download" viewBox="0 0 24 24"><path d="M12 3v11M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><rect x="4" y="18" width="16" height="2.6" rx="1.3" fill="currentColor" stroke="none"/></symbol>
+<symbol id="s-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M9.3 9.5a2.8 2.8 0 1 1 4.2 2.4c-.9.5-1.5 1.1-1.5 2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="16.8" r="1.2" fill="currentColor" stroke="none"/></symbol>
+<symbol id="s-doc" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 11h7M9 14.5h7M9 18h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+<symbol id="s-privacy" viewBox="0 0 24 24"><path d="M12 2.5 20 6v6c0 4.8-3.3 8.4-8 9.5C7.3 20.4 4 16.8 4 12V6z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 12.2l2.5 2.5 4.6-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="s-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor"/></symbol>
+<symbol id="s-switch" viewBox="0 0 24 24"><path d="M4 8h15M15.5 4.5 19 8l-3.5 3.5M20 16H5M8.5 12.5 5 16l3.5 3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="s-logout" viewBox="0 0 24 24"><path d="M9 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M10 12h10M16.5 8.5 20 12l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="s-chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="s-gear" viewBox="-62 -62 124 124"><g fill="#2f9bff" stroke="none"><rect x="-7" y="-41" width="14" height="16" rx="3" transform="rotate(0)"/><rect x="-7" y="-41" width="14" height="16" rx="3" transform="rotate(45)"/><rect x="-7" y="-41" width="14" height="16" rx="3" transform="rotate(90)"/><rect x="-7" y="-41" width="14" height="16" rx="3" transform="rotate(135)"/><rect x="-7" y="-41" width="14" height="16" rx="3" transform="rotate(180)"/><rect x="-7" y="-41" width="14" height="16" rx="3" transform="rotate(225)"/><rect x="-7" y="-41" width="14" height="16" rx="3" transform="rotate(270)"/><rect x="-7" y="-41" width="14" height="16" rx="3" transform="rotate(315)"/><circle r="28"/></g><circle r="11" fill="#071a66" stroke="#9ad4ff" stroke-width="3"/></symbol>
+<symbol id="banner-art" viewBox="0 0 400 170" preserveAspectRatio="xMidYMid slice">
+  <g fill="none" stroke-linecap="round">
+    <path d="M-10 118C50 40 110 150 190 92S330 36 410 96" stroke="#d9f3ff" stroke-opacity=".85" stroke-width="2"/>
+    <path d="M-10 128C50 58 110 160 190 104S330 52 410 108" stroke="#8fdcff" stroke-opacity=".7" stroke-width="1.4"/>
+    <path d="M-10 108C50 28 110 138 190 80S330 24 410 84" stroke="#fff" stroke-opacity=".45" stroke-width="1"/>
+    <path d="M-10 138C60 76 120 168 200 116S340 70 410 122" stroke="#4fb8ff" stroke-opacity=".6" stroke-width="1.2"/>
+  </g>
+  <g fill="#fff">
+    <path d="M0-7 1.8-1.8 7 0 1.8 1.8 0 7-1.8 1.8-7 0-1.8-1.8z" transform="translate(88 30)"/>
+    <path d="M0-7 1.8-1.8 7 0 1.8 1.8 0 7-1.8 1.8-7 0-1.8-1.8z" transform="translate(350 70) scale(.8)"/>
+    <path d="M0-7 1.8-1.8 7 0 1.8 1.8 0 7-1.8 1.8-7 0-1.8-1.8z" transform="translate(30 90) scale(.6)"/>
+    <path d="M0-7 1.8-1.8 7 0 1.8 1.8 0 7-1.8 1.8-7 0-1.8-1.8z" transform="translate(240 24) scale(.7)"/>
+  </g>
+  <g transform="translate(300 18) rotate(8)"><rect width="34" height="34" rx="10" fill="#5fd0ff" fill-opacity=".55" stroke="#c9f2ff" stroke-width="1.5"/><path d="M13 9.5 25 17 13 24.5z" fill="#eaffff"/></g>
+  <g transform="translate(30 20) rotate(-8) scale(.8)"><rect width="34" height="34" rx="10" fill="#5fd0ff" fill-opacity=".4" stroke="#c9f2ff" stroke-width="1.5"/><path d="M13 9.5 25 17 13 24.5z" fill="#eaffff"/></g>
+  <g transform="translate(205 62) rotate(6) scale(.7)"><rect width="34" height="34" rx="10" fill="#5fd0ff" fill-opacity=".4" stroke="#c9f2ff" stroke-width="1.5"/><path d="M13 9.5 25 17 13 24.5z" fill="#eaffff"/></g>
+  <g transform="translate(120 60) scale(.9)" opacity=".85"><path d="M0 14V2l10-2v12" fill="none" stroke="#cdeeff" stroke-width="2" stroke-linecap="round"/><circle cx="-3" cy="14" r="3" fill="#cdeeff"/><circle cx="7" cy="12" r="3" fill="#cdeeff"/></g>
+  <g transform="translate(362 128) scale(.8)" opacity=".7"><path d="M0 14V2l10-2v12" fill="none" stroke="#cdeeff" stroke-width="2" stroke-linecap="round"/><circle cx="-3" cy="14" r="3" fill="#cdeeff"/><circle cx="7" cy="12" r="3" fill="#cdeeff"/></g>
+</symbol>
+</svg>
+
+<div id="splash"><img src="mixo_logo.PNG" alt="MIXO"></div>
+
+<section id="auth" class="screen hidden">
+  <i class="fl" style="--r:14deg;right:-50px;top:10px;width:110px;height:110px;opacity:.5"></i>
+  <i class="fl" style="--r:12deg;right:24px;bottom:16px;width:56px;height:56px;opacity:.9"></i>
+  <div class="stage">
+    <img class="logo" src="LOGO.PNG" alt="MIXO">
+    <div class="card">
+      <div class="tabs" id="authTabs">
+        <button data-f="login" class="on">Log in</button>
+        <button data-f="signup">Sign up</button>
+      </div>
+
+      <form id="login" class="form" novalidate>
+        <label><span class="ib"><svg class="ic"><use href="#i-mail"/></svg></span>Email</label>
+        <input type="email" name="email" autocomplete="email">
+        <label><span class="ib"><svg class="ic"><use href="#i-lock"/></svg></span>Password</label>
+        <div class="pw"><input type="password" name="password" autocomplete="current-password"><button type="button" class="eye" aria-label="Show password"><svg class="ic"><use href="#i-eyeoff"/></svg></button></div>
+        <button class="btn" type="submit">Log in<span class="go"><svg class="ic"><use href="#i-chev"/></svg></span></button>
+        <div class="or"><button class="link" type="button" id="forgotLink">Forgot password?</button></div>
+      </form>
+
+      <form id="signup" class="form hidden" novalidate>
+        <label><span class="ib"><svg class="ic"><use href="#i-user"/></svg></span>Username</label>
+        <input type="text" name="username" autocomplete="username">
+        <label><span class="ib"><svg class="ic"><use href="#i-mail"/></svg></span>Email</label>
+        <input type="email" name="email" autocomplete="email">
+        <label><span class="ib"><svg class="ic"><use href="#i-lock"/></svg></span>Password</label>
+        <div class="pw"><input type="password" name="password" autocomplete="new-password"><button type="button" class="eye" aria-label="Show password"><svg class="ic"><use href="#i-eyeoff"/></svg></button></div>
+        <button class="btn" type="submit">Create account<span class="go"><svg class="ic"><use href="#i-chev"/></svg></span></button>
+      </form>
+
+      <form id="forgot" class="form hidden" novalidate>
+        <label><span class="ib"><svg class="ic"><use href="#i-mail"/></svg></span>Account email</label>
+        <input type="email" name="email" autocomplete="email">
+        <button class="btn" type="submit">Send reset link<span class="go"><svg class="ic"><use href="#i-chev"/></svg></span></button>
+        <div class="or"><button class="link" type="button" id="backLogin">Back to log in</button></div>
+      </form>
+
+      <p id="authMsg" class="msg"></p>
+      <button id="previewBtn" class="pv" type="button"><svg class="ic"><use href="#i-phone"/></svg>Preview the app design<svg class="ic"><use href="#i-chev"/></svg></button>
+    </div>
+  </div>
+</section>
+
+<div id="app" class="hidden">
+  <main>
+    <section id="home" class="page on">
+      <div class="stbar" id="stBar"></div>
+      <div class="feed" id="feed"></div>
+    </section>
+
+    <section id="inbox" class="page">
+      <h2>Inbox</h2>
+      <div class="seg"><button class="on" id="inTabMsg">Messages</button><button id="inTabReq">Requests</button><button id="inTabAct">Activity</button></div>
+      <div id="inList"></div>
+    </section>
+
+    <section id="explore" class="page">
+      <h2>Explore</h2>
+      <div class="seg"><button class="on">Pictures</button><button>Topics</button><button>Trending</button></div>
+      <div id="exGrid"></div>
+    </section>
+
+    <section id="connect" class="page">
+      <header class="cx-head">
+        <h1 class="cx-title">Connect</h1>
+        <div class="cx-tools">
+          <button type="button" class="cx-ib" id="cxRecentBtn" aria-label="Recent"><svg class="x"><use href="#x-clock"/></svg></button>
+          <button type="button" class="cx-ib gold" id="cxPrem" aria-label="Premium"><svg class="x"><use href="#x-crown"/></svg></button>
+          <button type="button" class="cx-me fr" id="cxRing" data-frame="neon" aria-label="Edit your card"><span class="cx-av" id="cxAv">M</span><b class="crown-b hidden" id="cxCrown"><svg class="x"><use href="#x-crown"/></svg></b></button>
+        </div>
+      </header>
+
+      <div class="cx-deck" id="cxDeck" aria-label="People online"></div>
+
+      <div class="cx-filters" id="cxFilters">
+        <button type="button" class="cxf" data-scope="earth"><span>None</span></button>
+        <button type="button" class="cxf" data-scope="country"><svg class="x"><use href="#x-pin"/></svg>My country</button>
+        <button type="button" class="cxf gold" id="cxFPrem"><svg class="x"><use href="#x-crown"/></svg>Filters</button>
+      </div>
+
+      <div class="cx-quota" id="cxQuotaBox">
+        <svg class="x"><use href="#x-bolt"/></svg>
+        <div class="cx-q-mid"><b id="cxQuotaTxt">10 of 10 connects left today</b><div class="cx-q-bar"><i id="cxQuotaBar"></i></div></div>
+        <button type="button" id="cxUpgrade" class="cx-up">Upgrade</button>
+      </div>
+    </section>
+
+    <section id="profile" class="page ppage">
+      <div class="pbanner" id="pBanner">
+        <svg class="bart" aria-hidden="true"><use href="#banner-art"/></svg>
+        <img class="bimg hidden" id="pBannerImg" alt="">
+      </div>
+      <div class="phead">
+        <div class="note hidden" id="pNote"></div>
+        <div class="pav" id="pAvatar">M</div>
+        <h2 id="pName">Your name</h2>
+        <p class="puser" id="pUser">@username</p>
+        <p class="loc"><svg class="ic"><use href="#i-pin"/></svg><span id="pCountry" class="hint">Detecting your country...</span></p>
+        <p class="bio hint" id="pBio">Add a bio</p>
+        <a class="plnk hidden" id="pLink" target="_blank" rel="noopener noreferrer"></a>
+      </div>
+      <div class="statcard">
+        <div data-list="following"><b id="pFollowing">0</b><span>Following</span></div>
+        <div data-list="followers"><b id="pFollowers">0</b><span>Followers</span></div>
+        <div><b id="pLikes">0</b><span>Likes</span></div>
+      </div>
+      <div class="prow"><button class="pbtn main" id="editBtn">Edit profile</button><button class="pbtn line" id="setBtn">Settings</button></div>
+      <div class="ptabs" id="pTabs"><button class="on">Videos</button><button>Topics</button><button>Photos</button><button>Saved</button></div>
+      <div class="ssub hidden" id="sSub"><button class="on">Videos</button><button>Topics</button><button>Photos</button></div>
+      <div id="pGrid"></div>
+    </section>
+
+    <section id="creator" class="page ppage">
+      <div class="pbanner" id="cBanner">
+        <svg class="bart" aria-hidden="true"><use href="#banner-art"/></svg>
+        <img class="bimg hidden" id="cBannerImg" alt="">
+        <button class="back" id="backBtn" aria-label="Back"><svg class="ic"><use href="#i-back"/></svg></button>
+        <button class="back right" id="cMore" aria-label="More"><svg class="ic moreic"><use href="#i-more"/></svg></button>
+      </div>
+      <div class="phead">
+        <div class="note hidden" id="cNote"></div>
+        <div class="pav" id="cAvatar">M</div>
+        <h2 id="cName">Name</h2>
+        <p class="puser" id="cUser">@username</p>
+        <p class="loc"><svg class="ic"><use href="#i-pin"/></svg><span id="cCountry">Country</span></p>
+        <p class="bio" id="cBio"></p>
+        <a class="plnk hidden" id="cLink" target="_blank" rel="noopener noreferrer"></a>
+      </div>
+      <div class="statcard">
+        <div data-list="following"><b id="cFollowing">0</b><span>Following</span></div>
+        <div data-list="followers"><b id="cFollowers">0</b><span>Followers</span></div>
+        <div><b id="cLikes">0</b><span>Likes</span></div>
+      </div>
+      <div class="prow">
+        <button class="pbtn main" id="cFollow">Follow</button>
+        <button class="pbtn line" id="cMsg"><svg class="ic"><use href="#i-comment"/></svg>Message</button>
+      </div>
+      <p class="sub" id="cPrev">Preview profile</p>
+      <div class="ptabs hidden" id="cTabs"><button class="on">Videos</button><button>Topics</button><button>Photos</button></div>
+      <div id="cGrid"></div>
+    </section>
+  </main>
+
+  <nav id="nav">
+    <button data-page="home" class="on"><svg class="ic"><use href="#i-home"/></svg><span>Home</span></button>
+    <button data-page="inbox"><svg class="ic"><use href="#i-inbox"/></svg><span>Inbox</span><i id="inBadge" class="nbdg hidden">0</i></button>
+    <button id="createBtn" class="mk" aria-label="Create"><svg class="ic"><use href="#i-plus"/></svg></button>
+    <button data-page="explore"><svg class="ic"><use href="#i-explore"/></svg><span>Explore</span></button>
+    <button data-page="connect"><svg class="ic"><use href="#i-connect"/></svg><span>Connect</span></button>
+    <button data-page="profile"><svg class="ic"><use href="#i-user"/></svg><span>Profile</span></button>
+  </nav>
+
+  <div id="chat" class="chat hidden ch-empty">
+    <svg class="ch-art" aria-hidden="true"><use href="#chat-art"/></svg>
+    <div class="ch-top">
+      <button type="button" id="chatBack" class="ch-back" aria-label="Back"><svg class="ic"><use href="#i-back"/></svg></button>
+      <button type="button" id="chatWho" class="ch-who"><div class="chav"><div class="iav" id="chatAv"></div><i class="dot hidden" id="chatDot"></i></div><div class="itx"><b id="chatName">Name</b><span class="csub"><span id="chatUser">@user</span><span id="chatStat"></span></span></div></button>
+      <button type="button" id="chatCall" class="ch-call" aria-label="Call"><svg class="ic"><use href="#i-call"/></svg></button>
+      <button type="button" id="chatMore" class="ch-more" aria-label="More"><svg class="ic moreic"><use href="#i-more"/></svg></button>
+    </div>
+    <div id="chatBody" class="ch-body"></div>
+    <div id="chatReq" class="ch-req hidden">
+      <p>Accept this request to start chatting.</p>
+      <div><button type="button" id="chatReject" class="ch-no">Reject</button><button type="button" id="chatAccept" class="ch-yes">Accept</button></div>
+    </div>
+    <div id="chatReplyCtx" class="ch-rctx hidden"><div><b id="chatReplyWho"></b><span id="chatReplyTxt"></span></div><button type="button" id="chatReplyX" aria-label="Cancel reply">&times;</button></div>
+    <form id="chatForm" class="ch-form">
+      <button type="button" id="chatPlus" class="ch-plus" aria-label="Send a photo"><svg class="ic"><use href="#i-plus"/></svg></button>
+      <textarea id="chatInput" rows="1" maxlength="2000" placeholder="Message..." autocomplete="off"></textarea>
+      <div class="ch-rec"><i class="rd"></i><span id="chatRecT">0:00</span><button type="button" id="chatRecX" aria-label="Cancel">&times;</button></div>
+      <button type="submit" id="chatSend" class="ch-send mic" aria-label="Send"><svg class="ic ic-send"><use href="#i-send"/></svg><svg class="ic ic-mic"><use href="#i-mic"/></svg></button>
+    </form>
+    <input type="file" id="chatImg" accept="image/*" hidden>
+  </div>
+
+  <div id="limitModal" class="lim hidden"><div class="lim-card"><p id="limitTxt">You can only send up to one message until user accepts</p><button type="button" id="limitOk">CONTINUE</button></div></div>
+  <div id="reactBar" class="rbar hidden"></div>
+  <div id="lightbox" class="lbx hidden"><img id="lbImg" alt=""><video id="lbVid" class="hidden" controls playsinline></video></div>
+
+  <div id="sheet" class="sheet hidden">
+    <div class="panel">
+      <h3>Create</h3>
+      <button class="opt" data-kind="video"><svg class="ic"><use href="#i-video"/></svg>Video post</button>
+      <button class="opt" data-kind="photo"><svg class="ic"><use href="#i-image"/></svg>Photo post</button>
+      <button class="opt" data-kind="story"><svg class="ic"><use href="#i-plus"/></svg>Story</button>
+      <button class="opt" data-kind="live"><svg class="ic"><use href="#i-video"/></svg>Live</button>
+      <button class="opt" data-kind="topic"><svg class="ic"><use href="#i-topic"/></svg>Topic</button>
+    </div>
+  </div>
+  <div id="postSheet" class="postpg hidden">
+    <form id="postForm" novalidate>
+      <button type="button" class="pp-back" id="postBack" aria-label="Back"><svg class="ic"><use href="#i-back"/></svg></button>
+      <div class="pp-main">
+        <textarea name="caption" id="postCap" maxlength="150" placeholder="Add description..."></textarea>
+        <div class="vpick" id="postPick">
+          <video id="postVid" class="hidden" muted loop playsinline></video>
+          <button type="button" class="pp-prev" id="ppPreview">Preview</button>
+          <div class="vph"><svg class="ic big"><use href="#i-video"/></svg><span>Choose a video</span></div>
+        </div>
+      </div>
+      <input type="file" id="postFile" accept="video/*" multiple hidden>
+      <div class="pp-chips"><button type="button" data-ins="#"># Hashtags</button><button type="button" data-ins="@">@ Mention</button></div>
+      <div class="mixer hidden" id="postMix">
+        <button type="button" class="mx-snd" id="postSound"><svg class="ic"><use href="#i-music"/></svg><span id="postSoundTxt">Add sound</span><svg class="ic hidden" id="postSoundX"><use href="#i-x"/></svg></button>
+        <div class="mx-row off" id="mxSndRow"><span>Sound</span><input type="range" id="mxSnd" min="0" max="100" value="100" disabled><em id="mxSndN">100%</em></div>
+        <div class="mx-row"><span>Video</span><input type="range" id="mxVid" min="0" max="100" value="100"><em id="mxVidN">100%</em></div>
+      </div>
+      <div class="pp-rows">
+        <button type="button" class="pp-row" id="ppLoc"><svg class="ic"><use href="#i-pin"/></svg><span id="ppLocT">Location</span><svg class="ic chev"><use href="#i-chev"/></svg></button>
+        <button type="button" class="pp-row" id="ppLink"><svg class="ic"><use href="#i-plus"/></svg><span id="ppLinkT">Add link</span><svg class="ic chev"><use href="#i-chev"/></svg></button>
+        <button type="button" class="pp-row" id="ppVis"><svg class="ic"><use href="#i-users"/></svg><span id="ppVisT">Everyone can view this post</span><svg class="ic chev"><use href="#i-chev"/></svg></button>
+        <button type="button" class="pp-row" id="ppMore"><svg class="ic"><use href="#i-filter"/></svg><span>More options</span><em id="ppMoreT">Comments on</em><svg class="ic chev"><use href="#i-chev"/></svg></button>
+        <button type="button" class="pp-row" id="ppShare"><svg class="ic"><use href="#i-share"/></svg><span>Share link after posting</span><em id="ppShareT">Off</em></button>
+      </div>
+      <label class="mature"><input type="checkbox" id="ppMature">18+ content (hidden from under-18s)</label>
+      <p id="postMsg" class="msg"></p>
+      <div class="pp-bar">
+        <button type="button" class="pbtn line" id="postCancel">Cancel</button>
+        <button type="submit" class="pbtn main" id="postSubmit">Post</button>
+      </div>
+    </form>
+  </div>
+  <div id="vpPrev" class="vpprev hidden"></div>
+  <div id="photoSheet" class="sheet hidden">
+    <form class="panel form" id="photoForm" novalidate>
+      <h3>New photo</h3>
+      <div class="vpick" id="photoPick">
+        <img id="photoPrev" class="hidden" alt="">
+        <div class="vph"><svg class="ic big"><use href="#i-image"/></svg><span>Choose a photo</span><small>JPG, PNG or HEIC</small></div>
+      </div>
+      <input type="file" id="photoFile" accept="image/*" hidden>
+      <label>Description</label>
+      <textarea name="caption" maxlength="150" rows="2" placeholder="Say something about your photo"></textarea>
+      <p id="photoMsg" class="msg"></p>
+      <div class="erow">
+        <button type="button" class="pbtn line" id="photoCancel">Cancel</button>
+        <button type="submit" class="pbtn main" id="photoSubmit">Post</button>
+      </div>
+    </form>
+  </div>
+  <div id="topicSheet" class="sheet hidden">
+    <form class="panel form" id="topicForm" novalidate>
+      <h3>New topic</h3>
+      <textarea name="text" id="topicText" maxlength="280" rows="5" placeholder="What's on your mind? Topics are text only."></textarea>
+      <p class="tcount"><span id="topicCount">0</span>/280 &middot; no photos or videos on topics</p>
+      <p id="topicMsg" class="msg"></p>
+      <div class="erow">
+        <button type="button" class="pbtn line" id="topicCancel">Cancel</button>
+        <button type="submit" class="pbtn main" id="topicSubmit">Post</button>
+      </div>
+    </form>
+  </div>
+  <div id="viewSheet" class="sheet hidden">
+    <div class="panel vpanel"><div id="viewBody"></div></div>
+  </div>
+  <div id="comSheet" class="sheet hidden">
+    <div class="panel cpanel">
+      <div class="com-grab"></div>
+      <h3>Comments</h3>
+      <div id="comList"></div>
+      <div id="comReply" class="comctx hidden"><span></span><button type="button" aria-label="Cancel reply">&times;</button></div>
+      <div id="comPrev" class="comctx hidden"><img alt=""><button type="button" aria-label="Remove photo">&times;</button></div>
+      <form id="comForm" class="comrow">
+        <button type="button" class="cattach" id="comAttach" aria-label="Add photo"><svg class="ic"><use href="#i-image"/></svg></button>
+        <input id="comIn" maxlength="300" placeholder="Add a comment..." autocomplete="off">
+        <button type="submit" class="csend" id="comSend" aria-label="Send comment"><svg class="ic"><use href="#i-sendc"/></svg></button>
+      </form>
+      <input type="file" id="comFile" accept="image/*" hidden>
+    </div>
+  </div>
+  <div id="editSheet" class="sheet hidden">
+    <form class="panel form" id="editForm" novalidate>
+      <h3>Edit profile</h3>
+      <div class="avpick">
+        <div class="pav sm" id="editAv">M</div>
+        <button type="button" class="pbtn line small" id="photoBtn">Change photo</button>
+        <input type="file" id="photoIn" accept="image/*" hidden>
+      </div>
+      <div class="bpick" id="editBanner">
+        <button type="button" class="pbtn line small" id="bannerBtn">Change banner</button>
+        <input type="file" id="bannerIn" accept="image/*,video/*" hidden>
+      </div>
+      <label>Display name</label>
+      <input name="display_name" maxlength="30" autocomplete="off">
+      <label>Bio</label>
+      <textarea name="bio" maxlength="100" rows="2"></textarea>
+      <label>What are you up to?</label>
+      <input name="status" maxlength="60" autocomplete="off" placeholder="Share what you are up to">
+      <p class="tcount" id="stCount">0/60</p>
+      <label>Link</label>
+      <input name="link" maxlength="100" autocomplete="off" inputmode="url" placeholder="yourwebsite.com">
+      <label>Country</label>
+      <div class="cpick" id="countryPick">
+        <button type="button" data-v="real" class="on"><svg class="ic"><use href="#i-lock"/></svg><span id="cpReal">Detecting...</span></button>
+        <button type="button" data-v="none"><span>None</span></button>
+      </div>
+      <p class="tcount cnote">Your country is found automatically and can't be changed. You can choose None to hide it.</p>
+      <p id="editMsg" class="msg"></p>
+      <div class="erow">
+        <button type="button" class="pbtn line" id="editCancel">Cancel</button>
+        <button type="submit" class="pbtn main" id="editSave">Save</button>
+      </div>
+    </form>
+  </div>
+  <div id="listSheet" class="sheet hidden">
+    <div class="panel lpanel">
+      <img class="ls-logo" src="apple-touch-icon.png" alt="">
+      <h3 id="lsTitle">Followers</h3>
+      <p class="ls-sub" id="lsSub"></p>
+      <div id="lsBody"></div>
+    </div>
+  </div>
+
+  <div id="actSheet" class="sheet hidden">
+    <div class="panel">
+      <h3 id="actTitle">@user</h3>
+      <div id="actBody"></div>
+    </div>
+  </div>
+
+  <div id="reportSheet" class="sheet hidden">
+    <div class="panel lpanel">
+      <h3>Report</h3>
+      <p class="tcount cnote" id="repWho"></p>
+      <div class="rsn" id="repReasons"></div>
+      <textarea id="repDetails" class="rtxt" maxlength="300" rows="2" placeholder="Add details (optional)"></textarea>
+      <p id="repMsg" class="msg"></p>
+      <div class="erow">
+        <button type="button" class="pbtn line" id="repCancel">Cancel</button>
+        <button type="button" class="pbtn main" id="repSend">Send report</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="setSheet" class="sheet hidden">
+    <div class="panel lpanel">
+      <h3>Settings</h3>
+      <button type="button" class="opt" id="setBlocked"><svg class="ic"><use href="#i-block"/></svg>Blocked accounts</button>
+      <button type="button" class="opt danger" id="setDelete"><svg class="ic"><use href="#i-trash"/></svg>Delete my account</button>
+      <button type="button" class="opt danger" id="logoutBtn"><svg class="ic"><use href="#i-user"/></svg>Log out</button>
+      <button type="button" class="opt" id="setClose">Close</button>
+    </div>
+  </div>
+
+  <div id="blkSheet" class="sheet hidden">
+    <div class="panel lpanel">
+      <h3>Blocked accounts</h3>
+      <div id="blkBody"></div>
+    </div>
+  </div>
+
+  <div id="settingsPg" class="stpg hidden">
+    <div class="st-head">
+      <button type="button" id="stBack" class="st-back" aria-label="Back"><svg class="ic"><use href="#i-back"/></svg></button>
+      <div class="st-logo"><svg><use href="#s-gear"/></svg></div>
+      <h1>SETTINGS</h1>
+    </div>
+    <button type="button" class="srow" data-pg="security"><svg class="ic"><use href="#s-shield"/></svg><span>Security And Permissions</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
+    <button type="button" class="srow" data-pg="share"><svg class="ic"><use href="#s-share"/></svg><span>Share Profile</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
+    <button type="button" class="srow" data-pg="private"><svg class="ic"><use href="#s-lock"/></svg><span>Private Account</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
+    <button type="button" class="srow" data-pg="activity"><svg class="ic"><use href="#s-bars"/></svg><span>Activity Center</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
+    <button type="button" class="srow" data-pg="audience"><svg class="ic"><use href="#s-people"/></svg><span>Audience Control</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
+    <button type="button" class="srow" data-pg="appearance"><svg class="ic"><use href="#s-theme"/></svg><span>Appearance</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
+    <button type="button" class="srow" data-pg="language"><svg class="ic"><use href="#s-globe"/></svg><span>Language</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
+    <button type="button" class="srow" data-pg="space"><svg class="ic"><use href="#s-broom"/></svg><span>Free Up Space</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
+    <button type="button" class="srow" data-pg="data"><svg class="ic"><use href="#s-download"/></svg><span>Save Data</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
+    <button type="button" class="srow" data-pg="help"><svg class="ic"><use href="#s-help"/></svg><span>Help Center</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
+    <button type="button" class="srow" data-pg="terms"><svg class="ic"><use href="#s-doc"/></svg><span>Terms And Policies</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
+    <button type="button" class="srow" data-pg="privacy"><svg class="ic"><use href="#s-privacy"/></svg><span>Privacy Center</span><svg class="ic chev"><use href="#s-chev"/></svg></button>
+    <button type="button" class="sbtn blue" data-pg="switch"><svg class="ic"><use href="#s-switch"/></svg>Switch Account</button>
+    <button type="button" class="sbtn red" id="stLogout"><svg class="ic"><use href="#s-logout"/></svg>Log Out</button>
+  </div>
+  <div id="setSub" class="stpg nsub hidden">
+    <div class="st-head sub"><button type="button" id="subBack" class="st-back" aria-label="Back"><svg class="ic"><use href="#i-back"/></svg></button><div class="nlogo" id="subLogo"></div><h2 id="subTitle"></h2></div>
+    <div id="subBody" class="st-body"></div>
+  </div>
+
+  <div id="cpSheet" class="sheet cpsheet hidden"><div class="cpwrap" id="cpBody"></div></div>
+
+  <div id="confirmSheet" class="sheet hidden">
+    <div class="panel cbox">
+      <div class="dhead">
+        <svg class="sparks" viewBox="0 0 200 40" aria-hidden="true" fill="none" stroke-linecap="round" stroke-width="3">
+          <path d="M44 8 36 2M40 18H27M44 28 36 34" stroke="#2f8bff"/>
+          <path d="M156 8 164 2M160 18H173M156 28 164 34" stroke="#ff4a62"/>
+        </svg>
+        <div class="cicon"><i><svg class="ic"><use href="#i-trash"/></svg></i></div>
+      </div>
+      <h3 id="cfTitle">Delete?</h3>
+      <div class="dbar"><i></i><i></i></div>
+      <p id="cfText"></p>
+      <div class="erow">
+        <button type="button" class="pbtn line" id="cfNo"><svg class="ic"><use href="#i-x"/></svg>Cancel</button>
+        <button type="button" class="pbtn danger" id="cfYes"><svg class="ic"><use href="#i-trash"/></svg><span id="cfYesTxt">Delete</span></button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="cropper" class="cropper hidden">
+  <div class="chead">
+    <button type="button" id="cropCancel">Cancel</button>
+    <b id="cropTitle">Adjust photo</b>
+    <button type="button" id="cropDone" class="cdone">Use</button>
+  </div>
+  <div class="cstage" id="cropStage">
+    <img id="cropImg" alt="" draggable="false">
+    <div class="cframe" id="cropFrame"></div>
+  </div>
+  <div class="cctrl">
+    <svg class="ic"><use href="#i-minus"/></svg>
+    <input type="range" id="cropZoom" min="0" max="100" value="0">
+    <svg class="ic"><use href="#i-plus"/></svg>
+  </div>
+  <p class="chint">Drag to move. Pinch or use the slider to zoom.</p>
+</div>
+
+<div id="cam" class="cam hidden" data-state="idle">
+  <video id="camVid" playsinline muted autoplay></video>
+  <div class="cam-top">
+    <button type="button" class="cbtn" id="camClose" aria-label="Close camera"><svg class="ic"><use href="#i-x"/></svg></button>
+  </div>
+  <button type="button" class="cam-snd" id="camSound"><svg class="ic"><use href="#i-music"/></svg><span id="camSoundTxt">Add sound</span><svg class="ic hidden" id="camSoundX"><use href="#i-x"/></svg></button>
+  <div class="cam-rail">
+    <button type="button" class="rb" id="camFlip"><span class="cbtn"><svg class="ic"><use href="#i-flip"/></svg></span>Flip</button>
+    <button type="button" class="rb hidden" id="camFlash"><span class="cbtn"><svg class="ic"><use href="#i-bolt"/></svg></span>Flash</button>
+    <button type="button" class="rb" id="camTimer"><span class="cbtn"><svg class="ic"><use href="#i-timer"/></svg></span>Timer</button>
+    <button type="button" class="rb" id="camFilter"><span class="cbtn"><svg class="ic"><use href="#i-fx"/></svg></span>Filters</button>
+  </div>
+  <div class="cam-time hidden" id="camTime">0:00</div>
+  <div class="cam-count hidden" id="camCount">3</div>
+  <div class="cam-bottom">
+    <div class="cam-modes" id="camModes"><button type="button" data-s="180">3m</button><button type="button" data-s="60">60s</button><button type="button" data-s="30">30s</button><button type="button" data-s="15" class="on">15s</button></div>
+    <div class="cam-row">
+      <button type="button" class="cam-up" id="camUp"><span class="cbtn"><svg class="ic"><use href="#i-image"/></svg></span>Upload</button>
+      <button type="button" class="rec" id="camRec" aria-label="Record"><svg viewBox="0 0 100 100"><circle class="trk" cx="50" cy="50" r="46"/><circle class="prog" id="camProg" cx="50" cy="50" r="46"/></svg><i></i></button>
+      <div class="cam-fx hidden" id="camFx"><div class="fx-row" id="fxRow"></div></div>
+    </div>
+  </div>
+  <div class="cam-review hidden" id="camReview">
+    <video id="camRevVid" playsinline loop></video>
+    <button type="button" class="rv-back" id="camRevBack" aria-label="Back"><svg class="ic"><use href="#i-back"/></svg></button>
+    <div class="rv-tools" id="rvTools">
+      <button type="button" class="rb" data-t="edit"><span class="cbtn"><svg class="ic"><use href="#i-edit"/></svg></span>Edit</button>
+      <button type="button" class="rb" data-t="text"><span class="cbtn aa">Aa</span>Text</button>
+      <button type="button" class="rb" data-t="fx"><span class="cbtn"><svg class="ic"><use href="#x-star"/></svg></span>Effects</button>
+      <button type="button" class="rb" data-t="filter" id="rvFilter"><span class="cbtn"><svg class="ic"><use href="#i-fx"/></svg></span>Filter</button>
+    </div>
+    <div class="rv-bar">
+      <button type="button" class="rv-b" id="camRetake">Retake</button>
+      <button type="button" class="rv-b" id="camStory">Story</button>
+      <button type="button" class="rv-b rv-next" id="camNext">Next</button>
+    </div>
+    <div class="ed-pan hidden" id="edPan">
+      <div class="ed-h"><b>Edit</b><button type="button" id="edDone">Done</button></div>
+      <div class="ed-tr" id="edTr"><div class="ed-th" id="edTh"></div><div class="ed-sel" id="edSel"><i class="ed-hd l"></i><i class="ed-hd r"></i></div></div>
+      <div class="ed-time"><span id="edT1">0:00</span><b id="edLen">0.0s</b><span id="edT2">0:00</span></div>
+      <div class="ed-row"><span>Speed</span><div class="ed-chips" id="edSp"><button type="button" data-s="0.5">0.5x</button><button type="button" data-s="1" class="on">1x</button><button type="button" data-s="1.5">1.5x</button><button type="button" data-s="2">2x</button></div></div>
+      <div class="ed-row"><span>Volume</span><input type="range" id="edVv" min="0" max="100" value="100"><em id="edVvN">100%</em></div>
+      <div class="ed-row hidden" id="edSvRow"><span>Sound</span><input type="range" id="edSv" min="0" max="100" value="100"><em id="edSvN">100%</em></div>
+      <button type="button" class="ed-snd" id="edSnd"><svg class="ic"><use href="#i-music"/></svg><span id="edSndT">Add sound</span></button>
+    </div>
+    <div class="tx-ed hidden" id="txEd">
+      <div class="tx-top"><button type="button" id="txDel" class="hidden">Delete</button><button type="button" id="txDone">Done</button></div>
+      <div class="tx-bar">
+        <button type="button" id="txAlign" aria-label="Align"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h14"/></svg></button>
+        <button type="button" id="txBg" aria-label="Background"><b>A</b></button>
+        <div class="tx-size"><span>A</span><input type="range" id="txSz" min="4" max="14" step="0.5" value="7"><span class="big">A</span></div>
+      </div>
+      <div class="tx-fonts" id="txFonts"></div>
+      <div class="tx-cols" id="txCols"></div>
+      <div class="tx-stage"><textarea id="txIn" rows="1" maxlength="80" placeholder="Type something" autocapitalize="sentences"></textarea></div>
+    </div>
+  </div>
+  <div class="cam-err hidden" id="camErr">
+    <svg class="ic big"><use href="#i-video"/></svg>
+    <p id="camErrTxt"></p>
+    <button type="button" class="pbtn main" id="camErrBtn">Open phone camera</button>
+    <button type="button" class="pbtn line" id="camErrClose">Close</button>
+  </div>
+  <input type="file" id="camNative" accept="video/*" capture hidden>
+  <input type="file" id="vrFile" accept="video/*" multiple hidden>
+</div>
+
+<div id="sndPage" class="sndpage hidden">
+  <div class="snd-sheet">
+    <div class="snd-grab"></div>
+    <button type="button" class="snd-x" id="sndBack" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+    <div class="snd-hd">
+      <div class="snd-ring"><div class="sav" id="sndAv"></div></div>
+      <div class="snd-meta">
+        <div class="snd-title"><b>Original sound</b><button type="button" class="snd-play" id="sndPlay" aria-label="Play sound"><svg class="ic"><use href="#i-play"/></svg></button></div>
+        <button type="button" class="snd-owner" id="sndOwner"><span id="sndName"></span><svg class="ic"><use href="#i-chev"/></svg></button>
+        <span class="snd-sub" id="sndSub"></span>
+        <div class="snd-wave" id="sndWave"></div>
+      </div>
+    </div>
+    <div class="snd-stats">
+      <div><b id="sndCount">-</b><span>Posts</span></div>
+      <div><b id="sndCreators">-</b><span>Creators</span></div>
+      <div><b id="sndLikes">-</b><span>Likes</span></div>
+    </div>
+    <div class="snd-lab">Videos using this sound</div>
+    <div class="snd-grid" id="sndGrid"></div>
+    <div class="snd-bar">
+      <button type="button" class="snd-story" id="sndStory"><svg class="ic"><use href="#i-plus"/></svg>Add to Story</button>
+      <button type="button" class="snd-use" id="sndUse"><svg class="ic"><use href="#i-mic"/></svg>Use sound</button>
+    </div>
+  </div>
+</div>
+
+<div id="vcSheet" class="vcs hidden">
+  <button type="button" class="vc-x" id="vcClose" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+  <div class="vcard" id="vcCard"></div>
+</div>
+
+<div id="rcSheet" class="rcs hidden">
+  <div class="rc-box">
+    <h3>View comment</h3>
+    <div id="rcBody"></div>
+    <button type="button" class="rc-pill" id="rcGo">View comment</button>
+    <button type="button" class="rc-pill cancel" id="rcCancel">Cancel</button>
+  </div>
+</div>
+
+<div id="sndPick" class="sheet hidden">
+  <div class="panel lpanel">
+    <h3>Pick a sound</h3>
+    <div id="spBody"></div>
+  </div>
+</div>
+
+<div id="cxSheet" class="sheet hidden">
+  <div class="panel fs">
+    <h3>Filters</h3>
+    <div class="fs-scope" id="fsScope">
+      <button type="button" data-s="earth"><span>None</span></button>
+      <button type="button" data-s="country"><svg class="x"><use href="#x-pin"/></svg><span>My country</span></button>
+    </div>
+    <div class="fs-prem"><svg class="x"><use href="#x-crown"/></svg><b>Premium filters</b><span id="fsSel">Anyone</span></div>
+    <div class="fs-tabs" id="fsTabs"><button type="button" data-t="country" class="on">Country</button><button type="button" data-t="lang">Language</button><button type="button" data-t="interest">Interest</button></div>
+    <input id="fsSearch" class="fs-search" type="search" placeholder="Search" autocomplete="off">
+    <div id="fsList" class="fs-list"></div>
+    <div class="erow">
+      <button type="button" class="pbtn line" id="fsClear">Clear</button>
+      <button type="button" class="pbtn main" id="fsApply">Apply</button>
+    </div>
+  </div>
+</div>
+
+<div id="cardSheet" class="sheet hidden">
+  <form class="panel form cd" id="cardForm" novalidate>
+    <div class="cd-head">
+      <div class="cx-ring fr sm" id="cdRing" data-frame="neon"><span class="cx-av" id="cdAv">M</span><button type="button" class="cd-cam" id="cdPhotoBtn" aria-label="Change photo"><svg class="x"><use href="#x-image"/></svg></button></div>
+      <input type="file" id="cdPhotoIn" accept="image/*" hidden>
+      <div class="cd-who"><b>Your card</b><button type="button" class="cd-views" id="cdViews"><svg class="x feet"><use href="#x-feet"/></svg><span><span id="cdViewN">0</span> views</span><svg class="x g"><use href="#x-crown"/></svg></button></div>
+    </div>
+    <div class="cd-tabs" id="cdTabs"><button type="button" data-t="p" class="on">Profile</button><button type="button" data-t="i">Interests</button><button type="button" data-t="f">Frame</button></div>
+
+    <div class="cd-pane" data-p="p">
+      <input name="display_name" id="cdName" maxlength="30" autocomplete="off" placeholder="Display name">
+      <div class="cpick" id="cdCountry">
+        <button type="button" data-v="real" class="on"><svg class="x"><use href="#x-lock"/></svg><span id="cdReal">Detecting...</span></button>
+        <button type="button" data-v="none"><span>None</span></button>
+      </div>
+      <select id="cdLang" class="cd-sel" aria-label="Language"></select>
+      <div class="cd-seg" id="cdLook"><button type="button" data-v="chat" class="on">Chat</button><button type="button" data-v="friends">Friends</button><button type="button" data-v="language">Language</button></div>
+      <div class="cd-intro"><textarea name="intro" id="cdIntro" rows="3" placeholder="Your intro (up to 100 words)"></textarea><em id="cdIntroN">0/100 words</em></div>
+    </div>
+    <div class="cd-pane hidden" data-p="i">
+      <p class="cd-sub">Pick up to 5 <em id="cdIntN">0/5</em></p>
+      <div class="cd-ints" id="cdInts"></div>
+    </div>
+    <div class="cd-pane hidden" data-p="f">
+      <p class="cd-sub">Free frames and animated Premium frames</p>
+      <div class="cd-frames" id="cdFrames"></div>
+    </div>
+
+    <p id="cdMsg" class="msg"></p>
+    <div class="erow">
+      <button type="button" class="pbtn line" id="cdCancel">Cancel</button>
+      <button type="submit" class="pbtn main" id="cdSave">Save card</button>
+    </div>
+  </form>
+</div>
+
+<div id="viewersSheet" class="sheet hidden">
+  <div class="panel lpanel">
+    <h3>Who viewed your card</h3>
+    <div id="viewersBody"></div>
+  </div>
+</div>
+
+<div id="recentSheet" class="sheet hidden">
+  <div class="panel lpanel">
+    <h3>Recent</h3>
+    <div id="recentAll"></div>
+  </div>
+</div>
+
+<div id="plans" class="plans hidden">
+  <div class="pl-hero">
+    <img class="pl-boy" src="boy_logo.PNG" alt="" onerror="this.style.display='none'">
+    <button id="plClose" class="pl-x" type="button" aria-label="Close"><svg class="x"><use href="#x-close"/></svg></button>
+    <span class="pl-tag"><svg class="x"><use href="#x-crown"/></svg>PREMIUM</span>
+    <svg class="x pl-deco c" viewBox="0 0 24 24"><use href="#x-crown"/></svg>
+    <svg class="x pl-deco h" viewBox="0 0 24 24"><use href="#x-heart"/></svg>
+    <div class="pl-copy">
+      <h2>Unlock the<br><em>full experience</em></h2>
+      <i class="pl-swoosh"></i>
+      <span class="pl-status hidden" id="plStatus"></span>
+    </div>
+  </div>
+  <div class="pl-feat">
+    <div class="pl-grid">
+      <div><svg class="x"><use href="#x-inf"/></svg>Unlimited connects</div>
+      <div><svg class="x"><use href="#x-globe"/></svg>Any country</div>
+      <div><svg class="x"><use href="#x-lang"/></svg>Any language</div>
+      <div><svg class="x"><use href="#x-heart"/></svg>Any interest</div>
+      <div class="gold"><svg class="x"><use href="#x-crown"/></svg>Gold crown</div>..
+      <div><svg class="x"><use href="#x-bolt"/></svg>Priority matching</div>
+    </div>
+    <ul class="pl-list">
+      <li><svg class="x"><use href="#x-image"/></svg>Animated card frames and call-screen themes</li>
+      <li><svg class="x"><use href="#x-ff"/></svg>Unlimited rematch and skip</li>
+      <li><svg class="x"><use href="#x-eye"/></svg>See who viewed your card</li>
+      <li><svg class="x"><use href="#x-chat"/></svg>Send 3 messages in a request instead of 1</li>
+    </ul>
+  </div>
+  <div class="pl-cards" id="plCards"></div>
+  <button id="plGo" class="pl-go" type="button">CONTINUE WITH YEARLY</button>
+  <p class="pl-fine">Cancel anytime.</p>
+</div>
+
+<div id="callUI" class="callui hidden" data-mode="out">
+  <div class="cl-top">MIXO voice call</div>
+  <div class="cl-mid">
+    <div class="cl-rings"><i></i><i></i><i></i><div class="cl-av"><div class="iav" id="clAv"></div></div></div>
+    <h2 id="clName">User</h2>
+    <p id="clStat">Calling...</p>
+    <div class="cl-card hidden" id="clCard"><div class="cl-chips" id="clChips"></div><p id="clIntro"></p></div>
+  </div>
+  <button type="button" class="cl-skip hidden" id="clSkip"><svg class="ic"><use href="#i-skip"/></svg>Skip</button>
+  <div class="cl-btns in">
+    <button type="button" class="cl-b dec" id="clDecline" aria-label="Decline"><svg class="ic"><use href="#i-call"/></svg></button>
+    <button type="button" class="cl-b acc" id="clAccept" aria-label="Answer"><svg class="ic"><use href="#i-call"/></svg></button>
+  </div>
+  <div class="cl-btns live">
+    <button type="button" class="cl-b mute" id="clMute" aria-label="Mute"><svg class="ic"><use href="#i-mic"/></svg></button>
+    <button type="button" class="cl-b dec" id="clHang" aria-label="Hang up"><svg class="ic"><use href="#i-call"/></svg></button>
+  </div>
+</div>
+<audio id="callAudio" autoplay playsinline></audio>
+
+<div id="optSheet" class="sheet hidden"><div class="panel"><h3 id="optTitle"></h3><div id="optBody"></div></div></div>
+<input type="file" id="stFile" accept="image/*,video/*" hidden>
+<div id="stView" class="stv hidden">
+  <div class="stv-media" id="stvMedia"></div>
+  <p class="stv-cap" id="stvCap"></p>
+  <div class="stv-l" id="stvPrev"></div><div class="stv-r" id="stvNext"></div>
+  <div class="stv-prog" id="stvProg"></div>
+  <form class="stv-bar hidden" id="stvBar" autocomplete="off">
+    <div class="stv-pill">
+      <input id="stvMsg" maxlength="500" placeholder="REPLY" autocomplete="off" enterkeyhint="send">
+      <i class="dv"></i>
+      <button type="submit" id="stvSend" class="stv-send" aria-label="Send"><svg class="ic"><use href="#i-fwd"/></svg></button>
+    </div>
+    <button type="button" id="stvLike" class="stv-like" aria-label="Like story" aria-pressed="false"><svg class="ic"><use href="#i-heart"/></svg></button>
+  </form>
+  <div class="stv-head"><button type="button" id="stvX" aria-label="Back"><svg class="ic"><use href="#i-back"/></svg></button><div class="stv-av" id="stvAv"></div><div class="stv-who"><b id="stvName"></b><span id="stvTime"></span></div><i class="sp"></i><button type="button" id="stvDel" class="hidden" aria-label="Delete"><svg class="ic"><use href="#i-trash"/></svg></button></div>
+</div>
+<div id="offline" class="offline hidden" role="alert">
+  <div class="off-logo">MIXO</div>
+  <svg class="off-art" viewBox="0 0 320 270" aria-hidden="true">
+    <defs>
+      <linearGradient id="offc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5aa6ff"/><stop offset="1" stop-color="#1a43d8"/></linearGradient>
+    </defs>
+    <g fill="none" stroke="#6fb4ff" stroke-width="12" stroke-linecap="round">
+      <path d="M100 64a82 82 0 0 1 120 0"/><path d="M122 88a52 52 0 0 1 76 0"/><path d="M143 111a24 24 0 0 1 34 0"/>
+    </g>
+    <circle cx="160" cy="130" r="8" fill="#6fb4ff"/>
+    <path d="M214 36 112 138" stroke="#02061f" stroke-width="20" stroke-linecap="round"/>
+    <path d="M214 36 112 138" stroke="#7cc0ff" stroke-width="9" stroke-linecap="round"/>
+    <g stroke="#6fb4ff" stroke-width="5" stroke-linecap="round" opacity=".8"><path d="M236 90l26-18M226 118l36-26M214 142l40-26"/></g>
+    <path d="M84 238c-30 0-52-19-52-45 0-22 16-40 40-44 7-30 34-50 66-50 30 0 54 17 62 42 4-1 8-2 12-2 28 0 50 21 50 48 0 28-23 51-52 51z" fill="url(#offc)" stroke="#9fd0ff" stroke-width="3" opacity=".95"/>
+    <path d="M70 168c8-18 26-30 48-30" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="5" stroke-linecap="round"/>
+    <g fill="none" stroke="#dcefff" stroke-width="4" stroke-linecap="round"><path d="M112 190q10 8 22 0"/><path d="M178 190q10 8 22 0"/><path d="M138 220q18-14 36 0"/></g>
+  </svg>
+  <h2>NO INTERNET CONNECTION</h2>
+  <p class="off-sub">We can't reach MIXO right now. Your account, posts and messages are safe, nothing is lost.</p>
+  <div class="off-card">
+    <div class="off-row"><i class="off-dot"></i><span>Status</span><b id="offNet">No network found</b></div>
+    <div class="off-row"><i class="off-ic">&#9679;</i><span>Connection type</span><b id="offKind">Unknown</b></div>
+    <div class="off-row"><i class="off-ic">&#9719;</i><span>Offline since</span><b id="offSince">now</b></div>
+    <div class="off-row"><i class="off-ic">&#8635;</i><span>Auto retry</span><b id="offAuto">Trying again in 8s</b></div>
+  </div>
+  <div class="off-card tips">
+    <h3>Things to try</h3>
+    <ol>
+      <li>Turn on Wi-Fi or mobile data.</li>
+      <li>Turn off Airplane mode.</li>
+      <li>Move closer to your router or to a spot with better signal.</li>
+      <li>Close the app and open it again.</li>
+    </ol>
+  </div>
+  <button type="button" id="offRetry">RETRY</button>
+  <button type="button" id="offReload" class="off-2">RELOAD APP</button>
+</div>
+<div id="toast"></div>
+<script src="https://download.agora.io/sdk/release/AgoraRTC_N-4.23.1.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script src="livefx.js?v=3"></script>
+<script src="app.js?v=105"></script>
+</body>
