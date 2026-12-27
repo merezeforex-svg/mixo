@@ -8879,7 +8879,7 @@ html body #callUI#callUI[data-mode="in"]{top:auto!important;bottom:0!important;h
     unsub(); pg.classList.remove("hidden"); pg.dataset.v = edit ? "sub" : "";
     const cats = "General,Gaming,Music,Anime,Entertainment,Friendship,Relationships,Technology,Business,Education,Sports,Art".split(",");
     const v0 = edit ? sq : {};
-    pg.innerHTML = head(edit ? "" : "Create a Squad", edit ? art("cog") : "") + `<form>${[["ban", "Add a banner", "image/*,video/mp4", "media"], ["pic", "Add a picture", "image/*", "squad"]].map(([n, t, acc, i]) => `<label class="sq-up ${n}">${art(i)}<b>${t}</b><input type="file" name="${n}" accept="${acc}" hidden></label>`).join("")}<input name="name" placeholder="Squad name" required minlength="2" maxlength="40" value="${esc(v0.name || "")}">${edit ? "" : `<input name="handle" placeholder="username (a-z, 0-9, _)" required pattern="[a-z0-9_]{3,24}" autocapitalize="none"><div class="sq-cats">${cats.map((c, i) => `<label><input type="radio" name="category" value="${c}"${i ? "" : " checked"}><span>${c}</span></label>`).join("")}</div><label class="sq-tog"><span><b>Private Squad</b><small>Invite only</small></span><input type="checkbox" name="private"></label>`}${!edit || !sq.is_public ? `<textarea name="question" class="sq-q" maxlength="150" placeholder="Question people answer to join">${esc(v0.question || "")}</textarea>` : ""}${edit ? `<label class="sq-tog"><span><b>Photos and videos</b><small>Members can send them</small></span><input type="checkbox" name="media"${v0.allow_media === false ? "" : " checked"}></label>` : ""}<textarea name="description" maxlength="150" placeholder="Description (150 letters)">${esc(v0.description || "")}</textarea><textarea name="rules" maxlength="500" placeholder="Rules (500 letters)">${esc(v0.rules || "")}</textarea><button class="sq-main">${edit ? "Save changes" : "Create Squad"}</button></form>`;
+    pg.innerHTML = head(edit ? "" : "Create a Squad", edit ? art("cog") : "") + `<form>${[["ban", "Add a banner", "image/*,video/mp4", "media"], ["pic", "Add a picture", "image/*", "squad"]].map(([n, t, acc, i]) => `<label class="sq-up ${n}">${art(i)}<b>${t}</b><input type="file" name="${n}" accept="${acc}" hidden></label>`).join("")}<input name="name" placeholder="Squad name" required minlength="2" maxlength="40" value="${esc(v0.name || "")}">${edit ? "" : `<input name="handle" placeholder="username (a-z, 0-9, _)" required pattern="[a-z0-9_]{3,24}" autocapitalize="none"><div class="sq-cats">${cats.map((c, i) => `<label><input type="radio" name="category" value="${c}"${i ? "" : " checked"}><span>${c}</span></label>`).join("")}</div><label class="sq-tog"><span><b>Private Squad</b><small>Invite only</small></span><input type="checkbox" name="private"></label>`}${edit && !sq.is_public ? `<textarea name="question" class="sq-q" maxlength="150" placeholder="Question people answer to join">${esc(v0.question || "")}</textarea>` : ""}${edit ? `<label class="sq-tog"><span><b>Photos and videos</b><small>Members can send them</small></span><input type="checkbox" name="media"${v0.allow_media === false ? "" : " checked"}></label>` : ""}<textarea name="description" maxlength="150" placeholder="Description (150 letters)">${esc(v0.description || "")}</textarea><textarea name="rules" maxlength="500" placeholder="Rules (500 letters)">${esc(v0.rules || "")}</textarea><button class="sq-main">${edit ? "Save changes" : "Create Squad"}</button></form>`;
     if (edit) [["ban", sq.banner_url], ["pic", sq.avatar_url]].forEach(([n, u]) => { if (u && !u.endsWith(".mp4")) pg.querySelector(".sq-up." + n).insertAdjacentHTML("afterbegin", `<img src="${esc(u)}" alt="">`); });
     const f = $("#sqPg form");
     f.onchange = (e) => {
@@ -8954,6 +8954,18 @@ html body #callUI#callUI[data-mode="in"]{top:auto!important;bottom:0!important;h
         row.querySelectorAll("button").forEach((btn_, n) => (btn_.onclick = async () => { const r2 = await sb.rpc("sq_decide", { s: sq.id, u: x.user_id, ok: !n }); r2.error ? fail(r2.error) : members(); }));
       });
     });
+    const list = pg.querySelector(".sq-body"), roles = ["owner", "admin", "moderator", "member"];
+    r.data.forEach((m) => { const el = list.querySelector(`[data-u="${m.user_id}"]`); if (el) el.dataset.r = m.role; });
+    list.insertAdjacentHTML("beforebegin", `<div class="sq-tabs">${["Owners", "Admins", "Mods", "Members"].map((t, i) => `<button type="button" data-tab="${roles[i]}">${t}</button>`).join("")}</div>`);
+    list.insertAdjacentHTML("beforeend", `<div class="sq-none">${window.mxMicro || ""}<b>Nobody here yet</b></div>`);
+    const tabs = pg.querySelector(".sq-tabs"), pick = (role_) => {
+      tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.tab === role_));
+      let n = 0;
+      list.querySelectorAll("[data-r]").forEach((el) => { const hit = el.dataset.r === role_; el.style.display = hit ? "" : "none"; n += hit; });
+      list.querySelector(".sq-none").style.display = n ? "none" : "";
+    };
+    tabs.onclick = (e) => { const b = e.target.closest("[data-tab]"); if (b) pick(b.dataset.tab); };
+    pick("owner");
     pg.querySelector(".sq-body").onclick = (e) => {
       const u = (e.target.closest("[data-u]") || { dataset: {} }).dataset.u;
       if (!u || (u !== meId() && !["owner", "admin", "moderator"].includes(role))) return;
@@ -9017,11 +9029,11 @@ html body #callUI#callUI[data-mode="in"]{top:auto!important;bottom:0!important;h
     const at = (pg.querySelector("header + nav, .sq-ban + nav") || {}).scrollLeft || 0;
     const boss = role === "owner" || role === "admin";
     const top = (i, a, l) => `<button type="button" data-a="${a}" aria-label="${l}">${art(i)}</button>`, bn = sq.banner_url;
-    pg.innerHTML = head(sq.name, top("people", "members", "Members") + top("invite", "invite", "Invite") + (boss ? top("plus", "chan", "Add channel") + top("gear", "set", "Settings") : "")) +
+    pg.innerHTML = head(sq.name, top("people", "members", "Members") + top("invite", "invite", "Invite") + (boss ? top("plus", "chan", "Add channel")   : "") + top("gear", "menu", "Settings") + `<button type="button" data-a="set" style="display:none"></button>`) +
       (bn ? (bn.endsWith(".mp4") ? `<video class="sq-ban" src="${esc(bn)}" autoplay muted loop playsinline></video>` : `<img class="sq-ban" src="${esc(bn)}" alt="">`) : "") +
-      `<nav>${chans.map((x) => `<button type="button" data-c="${x.id}" class="${x.id === c.id ? "on" : ""}">${chanArt(x.name, x.kind)}${esc(x.name)}</button>`).join("")}</nav><div class="sq-body"></div>` +
+      `<nav>${chans.slice(0, 8).map((x) => `<button type="button" data-c="${x.id}" class="${x.id === c.id ? "on" : ""}">${chanArt(x.name, x.kind)}${esc(x.name)}</button>`).join("")}${chans.length > 8 ? `<button type="button" data-a="all" aria-label="All channels">☰</button>` : ""}</nav><div class="sq-body"></div>` +
       (!c.staff_only || boss || role === "moderator" ? `<form><button type="button" data-a="stick" aria-label="Stickers">${art("stick")}</button><button type="button" data-a="file" aria-label="Photo or video">${art("plus")}</button><input placeholder="Message…" maxlength="2000"><button aria-label="Send or record"><span class="m">${art("mic")}</span><span class="s">${art("send")}</span></button><input type="file" accept="image/*,video/*" hidden></form><div class="sq-stick hidden">No stickers yet</div>` : '<p class="sq-note">Only staff can post here.</p>') +
-      `<button type="button" class="sq-exit" data-a="${role === "owner" ? "delete" : "leave"}">${art(role === "owner" ? "trash" : "out")}${role === "owner" ? "Delete Squad" : "Leave Squad"}</button>`;
+      `<button type="button" style="display:none" class="sq-exit" data-a="${role === "owner" ? "delete" : "leave"}">${art(role === "owner" ? "trash" : "out")}${role === "owner" ? "Delete Squad" : "Leave Squad"}</button>`;
     if (c.kind && c.kind !== "text") room(c);
     if (f_()) f_().onchange = (e) => e.target.files[0] && sendMedia_(c, e.target.files[0]);
     if (seen.has(c.id)) draw(c, seen.get(c.id));
@@ -9222,6 +9234,17 @@ html body #callUI#callUI[data-mode="in"]{top:auto!important;bottom:0!important;h
       };
       return;
     }
+    if (a === "menu") {
+      const w = sheet((role === "owner" || role === "admin" ? `<button type="button" data-t="[data-a=set]">${art("gear")}Edit Squad</button>` : "") + `<button type="button" data-t=".sq-exit">${art(role === "owner" ? "trash" : "out")}${role === "owner" ? "Delete Squad" : "Leave Squad"}</button>`);
+      w.onclick = (ev) => { const b = ev.target.closest("[data-t]"); if (b) { w.remove(); pg.querySelector(b.dataset.t).click(); } };
+      return;
+    }
+    if (a === "all") {
+      const row = (voice) => chans.filter((x) => !!(x.kind && x.kind !== "text") === voice).map((x) => `<button type="button" data-n="${x.id}">${chanArt(x.name, x.kind)}${esc(x.name)}</button>`).join("") || "<small>None yet</small>";
+      const w = sheet(`<b class="sq-h">Channels</b><h4>VC</h4>${row(true)}<h4>Chats</h4>${row(false)}`);
+      w.onclick = (ev) => { const b = ev.target.closest("[data-n]"); if (b) { w.remove(); show(chans.find((x) => String(x.id) === b.dataset.n)); } };
+      return;
+    }
     if (a === "leave" && await confirmBox("Leave this Squad?", "You can lose access if it is private.", "Leave")) {
       const r = await sb.from("squad_members").delete().eq("squad_id", sq.id).eq("user_id", meId());
       return r.error ? fail(r.error) : home("mine");
@@ -9280,4 +9303,19 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 #sqPg .qr-ring{display:none!important}
 #sqPg .sq-qr{justify-self:center!important;margin-inline:auto}
 #sqPg .qr-av svg{width:60%;height:60%}
+</style>`);
+
+document.head.insertAdjacentHTML("beforeend", `<style>
+@media (display-mode: standalone){#sqPg{bottom:auto!important;height:100lvh}}
+#sqPg .sq-body{padding:6px}
+#sqPg .sq-body>div{border:1px solid #5b84ff}
+#sqPg .sq-body>div.bot,#sqPg .sq-rules>img{box-shadow:none!important}
+#sqPg .sq-body>div.sq-ctl,#sqPg .sq-body>div.sq-empty,#sqPg .sq-body>div.sq-none{border:0}
+#sqPg .sq-rules>img{width:44px;height:44px;border-radius:50%}
+#sqPg .sq-tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+#sqPg .sq-tabs button{padding:10px 0;border-radius:14px;border:1px solid #6e96ff55;background:#0e1a50;color:#fff}
+#sqPg .sq-tabs button.on{background:linear-gradient(135deg,#2a5bff,#6a3dff)}
+#sqPg .sq-body>div.sq-none{align-self:center;background:none;text-align:center}
+.sq-none svg{display:block;width:160px;height:160px;margin:24px auto 8px}
+.sq-h{display:block;text-align:center;text-transform:uppercase;letter-spacing:2px;font-size:20px;margin:4px 0 16px}
 </style>`);
