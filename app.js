@@ -8656,88 +8656,6 @@ setInterval(async () => {
 }, 200);
 }
 
-// ============ PROFILE ENTRANCE (your profile, other profiles, and a full-screen Connect card) ============
-{
-const css = document.createElement("style");
-css.textContent = `
-#pfx{position:fixed;inset:0;z-index:99999;pointer-events:none;display:flex;align-items:center;justify-content:center;transition:opacity .3s}
-#pfx.out{opacity:0}
-#pfx canvas{height:auto;pointer-events:auto;opacity:0}
-#pfx.on canvas{animation:pfxIn .7s ease-out forwards}
-@keyframes pfxIn{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:none}}
-#pfx.out canvas{pointer-events:none}
-#pfx video{position:absolute;width:2px;height:2px;opacity:0}
-`;
-document.head.appendChild(css);
-// which video belongs to which frame, and how wide it shows
-const FX = { ninja: ["ninja_fx.mp4?v=7", "min(78%,340px)"], wolf: ["wolf_fx.mp4?v=7", "min(86%,380px)"] };
-const got = {};
-// download the whole video first and label it as MP4: Safari often refuses to stream it from a local preview
-const load = (id) => (got[id] ||= fetch(FX[id][0])
-  .then((r) => (r.ok ? r.blob() : Promise.reject()))
-  .then((x) => URL.createObjectURL(new Blob([x], { type: "video/mp4" })))
-  .catch(() => { delete got[id]; return ""; }));
-Object.keys(FX).forEach(load);
-const note = (text) => { const n = document.createElement("div"); n.textContent = text; n.style.cssText = "position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:100000;background:#2b1b4d;color:#fff;padding:10px 14px;border-radius:12px;font:14px sans-serif;text-align:center;width:80%"; document.body.appendChild(n); setTimeout(() => n.remove(), 4000); };
-let turn = 0;
-let timer = 0;
-const stop = () => { turn++; clearTimeout(timer); $("#pfx")?.remove(); };
-const finish = () => { const box = $("#pfx"); if (!box) return; box.classList.add("out"); clearTimeout(timer); timer = setTimeout(stop, 300); };
-async function play(id) {
-  stop();
-  const mine = turn, src = await load(id);
-  if (mine !== turn) return; // the page was closed while loading
-  if (!src) return note("Animation file not found: " + FX[id][0].split("?")[0]);
-  // the video holds the picture on top and its see-through mask below; the canvas puts them together
-  const box = document.createElement("div"), v = document.createElement("video"), c = document.createElement("canvas");
-  box.id = "pfx"; c.width = 720; c.height = 1200;
-  const gl = c.getContext("webgl");
-  if (!gl) return;
-  const prog = gl.createProgram();
-  [[gl.VERTEX_SHADER, "attribute vec2 p;varying vec2 t;void main(){t=vec2(p.x+1.,1.-p.y)/2.;gl_Position=vec4(p,0,1);}"],
-   [gl.FRAGMENT_SHADER, "precision mediump float;varying vec2 t;uniform sampler2D s;void main(){vec2 u=vec2(t.x*.5,t.y);gl_FragColor=vec4(texture2D(s,u).rgb,texture2D(s,u+vec2(.5,0.)).r);}"]]
-    .forEach(([type, src]) => { const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(prog, sh); });
-  gl.linkProgram(prog); gl.useProgram(prog);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach((k) => gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE));
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  const draw = () => {
-    if (!box.isConnected) return;
-    if (v.readyState > 1) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, v); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); box.classList.add("on"); }
-    requestAnimationFrame(draw);
-  };
-  v.muted = true; v.defaultMuted = true; v.playsInline = true; v.autoplay = true; v.preload = "auto";
-  v.setAttribute("playsinline", ""); v.setAttribute("muted", "");
-  v.onended = finish; v.onerror = () => { stop(); note("This browser could not play the animation"); }; c.onclick = finish; // tap him to skip
-  v.src = src; c.style.width = FX[id][1];
-  box.append(v, c);
-  document.body.appendChild(box);
-  draw();
-  v.play().catch(() => setTimeout(() => { // one more try, then say what Safari reported
-    if (box.isConnected) v.play().catch((e) => { stop(); note("Animation could not play: " + e.name); });
-  }, 250));
-  timer = setTimeout(finish, 6000);
-}
-const profilePic = (sel) => { const av = $(sel); return av && av.offsetWidth ? av.parentElement.querySelector(":scope > .pfr") : null; };
-const views = {
-  "#pAvatar": () => profilePic("#pAvatar"),
-  "#cAvatar": () => profilePic("#cAvatar"),
-  card: () => { const pd = $("#pdSheet"); return pd && !pd.classList.contains("hidden") && pd.offsetWidth ? pd.querySelector(".pd-pic") : null; },
-};
-const was = {};
-setInterval(() => {
-  for (const k in views) {
-    const el = views[k](), id = el?.dataset.frame, now = FX[id] ? id : "";
-    if (now && now !== was[k]) play(now);
-    else if (!now && was[k]) stop();
-    was[k] = now;
-  }
-}, 100);
-}
-
 // ============ VOICE NOTE "SENDING" BUBBLE ============
 var pendingVoice = [];
 function drawPending() {
@@ -8784,7 +8702,8 @@ function drawPending() {
     const ids = framed();
     document.querySelectorAll('img[src*="avatar"]').forEach((img) => {
       const host = img.parentElement, wrap = host && host.parentElement, url = img.getAttribute("src");
-      if (!wrap || host.closest(".fr,#pfx") || host.matches("#pAvatar,#cAvatar")) return; // those already have a frame
+      if (!wrap || host.closest(".fr") || host.matches("#pAvatar,#cAvatar")) return; // those already have a frame
+      if (img.closest("#stBar,#feed,#inList .aav,#sqPg,#stView,.rail,.disc,[class^='lv-']")) return; // no frames on story circles, home videos, Activity or Squads
       const w = img.offsetWidth, h = img.offsetHeight;
       if (w < 26 || w > 150 || Math.abs(w - h) > 4) return;
       if (!known.has(url)) { ask.add(url); return; }
@@ -8899,7 +8818,7 @@ html body #callUI#callUI[data-mode="in"]{top:auto!important;bottom:0!important;h
 }
 // ============ SQUADS ============
 (function squads() {
-  const P = { mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3", stick: "M5 4h14v9l-7 7H5zM12 20v-7h7M9 9h.01M14 9h.01", people: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c1-7 13-7 14 0M16 4a4 4 0 0 1 0 7M19 15c2 1 3 3 3 6", gear: "M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4", menu: "M4 6h16M4 12h16M4 18h16", squad: "M12 3l8 3v6c0 5-3.5 7.8-8 9-4.5-1.2-8-4-8-9V6zM9.5 10a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M8 16c1-3 7-3 8 0", find: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4", plus: "M12 5v14M5 12h14", mail: "M4 6h16v12H4zM4 7l8 6 8-6", hash: "M9 4L7 20M17 4l-2 16M5 9h15M4 15h15", horn: "M4 10v4h3l9 5V5l-9 5zM19 9v6", media: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4", send: "M21 3L3 11l7 3 3 7zM10 14l11-11", invite: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c1-7 13-7 14 0M19 8v6M16 11h6", out: "M10 4H5v16h5M14 8l4 4-4 4M18 12H9", trash: "M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13" };
+  const P = { mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3", stick: "M5 4h14v9l-7 7H5zM12 20v-7h7M9 9h.01M14 9h.01", people: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c1-7 13-7 14 0M16 4a4 4 0 0 1 0 7M19 15c2 1 3 3 3 6", gear: "M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4", menu: "M4 6h16M4 12h16M4 18h16", cog: "M10.3 3h3.4l.5 2.3 2 1.1 2.2-.7 1.7 3-1.7 1.5v2.3l1.7 1.6-1.7 2.9-2.2-.7-2 1.2-.5 2.3h-3.4l-.5-2.3-2-1.2-2.2.7-1.7-2.9 1.7-1.6v-2.3L3.900 8.700l1.7-3 2.2.7 2-1.1zM12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6", squad: "M12 3l8 3v6c0 5-3.5 7.8-8 9-4.5-1.2-8-4-8-9V6zM9.5 10a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M8 16c1-3 7-3 8 0", find: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4", plus: "M12 5v14M5 12h14", mail: "M4 6h16v12H4zM4 7l8 6 8-6", hash: "M9 4L7 20M17 4l-2 16M5 9h15M4 15h15", horn: "M4 10v4h3l9 5V5l-9 5zM19 9v6", media: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4", send: "M21 3L3 11l7 3 3 7zM10 14l11-11", invite: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c1-7 13-7 14 0M19 8v6M16 11h6", out: "M10 4H5v16h5M14 8l4 4-4 4M18 12H9", trash: "M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13" };
   function art(n) { return `<svg class="sq-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`; }
   const nothing = (t) => `<div class="sq-empty"><img src="ERROR.PNG" alt="${t}"></div>`;
   const chanArt = (n, k) => k === "voice" ? art("horn") : k === "video" ? art("media") : art(n === "announcements" ? "horn" : n === "media" ? "media" : "hash");
@@ -8960,7 +8879,7 @@ html body #callUI#callUI[data-mode="in"]{top:auto!important;bottom:0!important;h
     unsub(); pg.classList.remove("hidden"); pg.dataset.v = edit ? "sub" : "";
     const cats = "General,Gaming,Music,Anime,Entertainment,Friendship,Relationships,Technology,Business,Education,Sports,Art".split(",");
     const v0 = edit ? sq : {};
-    pg.innerHTML = head(edit ? "Squad settings" : "Create a Squad") + `<form>${[["ban", "Add a banner", "image/*,video/mp4", "media"], ["pic", "Add a picture", "image/*", "squad"]].map(([n, t, acc, i]) => `<label class="sq-up ${n}">${art(i)}<b>${t}</b><input type="file" name="${n}" accept="${acc}" hidden></label>`).join("")}<input name="name" placeholder="Squad name" required minlength="2" maxlength="40" value="${esc(v0.name || "")}">${edit ? "" : `<input name="handle" placeholder="username (a-z, 0-9, _)" required pattern="[a-z0-9_]{3,24}" autocapitalize="none"><div class="sq-cats">${cats.map((c, i) => `<label><input type="radio" name="category" value="${c}"${i ? "" : " checked"}><span>${c}</span></label>`).join("")}</div><label class="sq-tog"><span><b>Private Squad</b><small>Invite only</small></span><input type="checkbox" name="private"></label>`}${!edit || !sq.is_public ? `<textarea name="question" class="sq-q" maxlength="150" placeholder="Question people answer to join">${esc(v0.question || "")}</textarea>` : ""}<label class="sq-tog"><span><b>Photos and videos</b><small>Members can send them</small></span><input type="checkbox" name="media"${v0.allow_media === false ? "" : " checked"}></label><textarea name="description" maxlength="150" placeholder="Description (150 letters)">${esc(v0.description || "")}</textarea><textarea name="rules" maxlength="500" placeholder="Rules (500 letters)">${esc(v0.rules || "")}</textarea><button class="sq-main">${edit ? "Save changes" : "Create Squad"}</button></form>`;
+    pg.innerHTML = head(edit ? "" : "Create a Squad", edit ? art("cog") : "") + `<form>${[["ban", "Add a banner", "image/*,video/mp4", "media"], ["pic", "Add a picture", "image/*", "squad"]].map(([n, t, acc, i]) => `<label class="sq-up ${n}">${art(i)}<b>${t}</b><input type="file" name="${n}" accept="${acc}" hidden></label>`).join("")}<input name="name" placeholder="Squad name" required minlength="2" maxlength="40" value="${esc(v0.name || "")}">${edit ? "" : `<input name="handle" placeholder="username (a-z, 0-9, _)" required pattern="[a-z0-9_]{3,24}" autocapitalize="none"><div class="sq-cats">${cats.map((c, i) => `<label><input type="radio" name="category" value="${c}"${i ? "" : " checked"}><span>${c}</span></label>`).join("")}</div><label class="sq-tog"><span><b>Private Squad</b><small>Invite only</small></span><input type="checkbox" name="private"></label>`}${!edit || !sq.is_public ? `<textarea name="question" class="sq-q" maxlength="150" placeholder="Question people answer to join">${esc(v0.question || "")}</textarea>` : ""}${edit ? `<label class="sq-tog"><span><b>Photos and videos</b><small>Members can send them</small></span><input type="checkbox" name="media"${v0.allow_media === false ? "" : " checked"}></label>` : ""}<textarea name="description" maxlength="150" placeholder="Description (150 letters)">${esc(v0.description || "")}</textarea><textarea name="rules" maxlength="500" placeholder="Rules (500 letters)">${esc(v0.rules || "")}</textarea><button class="sq-main">${edit ? "Save changes" : "Create Squad"}</button></form>`;
     if (edit) [["ban", sq.banner_url], ["pic", sq.avatar_url]].forEach(([n, u]) => { if (u && !u.endsWith(".mp4")) pg.querySelector(".sq-up." + n).insertAdjacentHTML("afterbegin", `<img src="${esc(u)}" alt="">`); });
     const f = $("#sqPg form");
     f.onchange = (e) => {
@@ -8976,7 +8895,7 @@ html body #callUI#callUI[data-mode="in"]{top:auto!important;bottom:0!important;h
       const v = Object.fromEntries(new FormData(f)), { pic, ban } = v;
       if (!edit && (!pic.size || !ban.size)) return toast("Add a picture and a banner to finish your Squad.");
       go_.disabled = true;
-      v.allow_media = !!v.media; delete v.media; delete v.pic; delete v.ban;
+      v.allow_media = edit ? !!v.media : true; delete v.media; delete v.pic; delete v.ban;
       if (!edit) { v.is_public = !v.private; delete v.private; }
       try {
         if (ban.size > 20e6) throw new Error("Keep the banner under 20 MB.");
@@ -9001,10 +8920,10 @@ html body #callUI#callUI[data-mode="in"]{top:auto!important;bottom:0!important;h
   }
   async function invite() {
     const link = location.origin + location.pathname + "?squad=" + sq.code;
-    const w = sheet(`<b>Join ${esc(sq.name)}</b><div class="sq-qr"></div><small>${esc(link)}</small><button type="button" data-s>Share link</button>`);
+    const w = sheet(`<div class="sq-qr"></div><button type="button" data-s>Share link</button>`);
     w.querySelector("[data-s]").onclick = () => navigator.share ? navigator.share({ title: sq.name, url: link }).catch(() => {}) : navigator.clipboard.writeText(link).then(() => toast("Link copied."));
     $("#qrBox") && ($("#qrBox").innerHTML = "");
-    mixoQr(w.querySelector(".sq-qr"), link, sq.avatar_url, esc([...sq.name][0]));
+    mixoQr(w.querySelector(".sq-qr"), link, null, art("invite"));
   }
   async function joinCode(text) {
     const code = text.split("squad=").pop().trim();
@@ -9026,7 +8945,7 @@ html body #callUI#callUI[data-mode="in"]{top:auto!important;bottom:0!important;h
     const r = await sb.from("squad_members").select("user_id, role, nick, profiles(username, display_name, avatar_url)").eq("squad_id", sq.id);
     if (r.error) return fail(r.error);
     const boss = role === "owner" || role === "admin";
-    pg.innerHTML = head(`Members (${r.data.length})`) + (boss ? `<button type="button" class="sq-main" data-a="friends">${art("invite")}Add friends</button>` : "") + `<div class="sq-body">${r.data.map((m) => `<article data-u="${m.user_id}">${face({ avatar_url: m.profiles.avatar_url, name: m.profiles.username })}<div><b>${esc(m.nick || m.profiles.display_name || m.profiles.username)}</b><small>${m.role}</small></div></article>`).join("")}</div>`;
+    pg.innerHTML = head("MEMBERS", `<b class="sq-count">${r.data.length}</b>`) + (boss ? `<button type="button" class="sq-main" data-a="friends">${art("invite")}Add friends</button>` : "") + `<div class="sq-body">${r.data.map((m) => `<article data-u="${m.user_id}">${face({ avatar_url: m.profiles.avatar_url, name: m.profiles.username })}<div><b>${esc(m.nick || m.profiles.display_name || m.profiles.username)}</b><small>${m.role}</small></div></article>`).join("")}</div>`;
     if (role !== "member") sb.from("squad_requests").select("user_id, answer, profiles(username)").eq("squad_id", sq.id).then((q) => {
       const box = pg.querySelector(".sq-body");
       (q.data || []).forEach((x) => {
@@ -9244,7 +9163,7 @@ html body #callUI#callUI[data-mode="in"]{top:auto!important;bottom:0!important;h
       const done = async (q) => { const r = await q; r.error ? fail(r.error) : load(); };
       tick();
       const bar = document.createElement("div"); bar.className = "rbar sq-rbar";
-      const acts = [["r", "cmreply"], ["c", "save"], staff && ["p", "star"], m.user_id !== meId() && ["x", "x"], (staff || m.user_id === meId()) && ["d", "trash"]].filter(Boolean);
+      const acts = [["r", "cmreply"], (staff || m.user_id === meId()) && ["d", "trash"]].filter(Boolean);
       bar.innerHTML = ["❤️", "😂", "🔥", "👍", "😮", "😢"].map((x) => `<button type="button" data-e="${x}">${x}</button>`).join("") + acts.map(([k, i]) => `<button type="button" data-k="${k}">${icon(i)}</button>`).join("");
       document.body.appendChild(bar);
       bar.style.top = Math.max(70, el_.getBoundingClientRect().top - 100) + "px";
@@ -9294,7 +9213,7 @@ html body #callUI#callUI[data-mode="in"]{top:auto!important;bottom:0!important;h
     }
     if (a === "del") { const r = await sb.from("squad_messages").delete().eq("id", id); return r.error ? fail(r.error) : load(); }
     if (a === "chan") {
-      const w = sheet(`<b>New channel</b><input maxlength="30" placeholder="Channel name">${[["text", "hash", "Text", "Messages and reactions"], ["voice", "horn", "Voice & video", "Talk, camera and screen"]].map(([k, i, t, d], n) => `<label class="sq-kind">${art(i)}<span><b>${t}</b><small>${d}</small></span><input type="radio" name="k" value="${k}"${n ? "" : " checked"}></label>`).join("")}<button type="button" data-s class="sq-main">Create channel</button>`);
+      const w = sheet(`<b class="sq-h">New Channel</b><input maxlength="30" placeholder="Channel name">${[["text", "hash", "Text", "Messages and reactions"], ["voice", "horn", "Voice & video", "Talk, camera and screen"]].map(([k, i, t, d], n) => `<label class="sq-kind">${art(i)}<span><b>${t}</b><small>${d}</small></span><input type="radio" name="k" value="${k}"${n ? "" : " checked"}></label>`).join("")}<button type="button" data-s class="sq-main">Create channel</button>`);
       w.querySelector("[data-s]").onclick = async () => {
         const name = w.querySelector("input").value.trim(), kind = w.querySelector(":checked").value;
         if (!name) return toast("Give the channel a name.");
@@ -9350,3 +9269,15 @@ function mixoQr(box, link, av, ini) {
         <rect class="qs" x="-${W}" y="0" width="${W * .6}" height="${W}" fill="url(#qs)" clip-path="url(#qc)"/></svg>
         <div class="qr-av">${av ? `<img src="${esc(av)}" alt="">` : ini}</div></div>`;
 }
+// squad layout touch-ups
+document.head.insertAdjacentHTML("beforeend", `<style>
+#sqPg .sq-cats{justify-content:flex-start!important;overflow-x:auto;margin-inline:0!important;padding-inline:0!important}
+#sqPg form{row-gap:16px}
+#sqPg .sq-tog{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:16px;border:1px solid #6e96ff55;border-radius:16px}
+#sqPg .sq-count{margin-left:auto;padding-right:8px;font-size:18px}
+#sqPg header>.sq-ic{width:28px;height:28px;margin-left:auto}
+#sqPg .sq-h{display:block;text-align:center;font-size:20px}
+#sqPg .qr-ring{display:none!important}
+#sqPg .sq-qr{justify-self:center!important;margin-inline:auto}
+#sqPg .qr-av svg{width:60%;height:60%}
+</style>`);
