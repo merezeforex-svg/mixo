@@ -2960,6 +2960,8 @@ async function loadChatMsgs() {
 function addMsg(m) {
   if (!m || chat.msgs.some((x) => x.id === m.id)) return;
   chat.msgs.push(m);
+  // the real voice note takes the place of its loading bubble in one step
+  if (m.kind === "voice" && m.sender_id === meId()) { const i = pendingVoice.findIndex((v) => v.conv === m.conversation_id); if (i > -1) pendingVoice.splice(i, 1); }
   renderChat(true);
 }
 async function markRead() {
@@ -3025,7 +3027,7 @@ function patchChat(body, html) {
     const h = n.outerHTML, keep = !first && old.get(h) && old.get(h).shift();
     if (keep) return keep;
     n.__h = h;
-    if (!first && !body.querySelector(".pending")) n.classList.add("fresh");
+    if (!first && !body.querySelector(".pending, .vpend")) n.classList.add("fresh");
     return n;
   });
   next.forEach((n, i) => { if (body.children[i] !== n) body.insertBefore(n, body.children[i] || null); });
@@ -3121,7 +3123,7 @@ async function voiceDone() {
   const wait = { conv: chat.conv && chat.conv.id, secs: Math.round(secs) };
   pendingVoice.push(wait); drawPending();
   try { await sendMedia("voice", new Blob(chunks, { type }), type.indexOf("mp4") > -1 ? "m4a" : "webm", type, wait.secs); }
-  finally { pendingVoice.splice(pendingVoice.indexOf(wait), 1); drawPending(); }
+  finally { const i = pendingVoice.indexOf(wait); if (i > -1) pendingVoice.splice(i, 1); drawPending(); }
 }
 $("#chatRecX").onclick = () => voiceStop(false);
 
@@ -3184,7 +3186,7 @@ function showReactBar(bw) {
   const r = bw.getBoundingClientRect(), w = bar.offsetWidth;
   bar.style.left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8) + "px";
   bar.style.top = Math.max(80, r.top - 58) + "px";
-  if (navigator.vibrate) navigator.vibrate(10);
+  tick();
 }
 const chatBody = $("#chatBody");
 chatBody.addEventListener("pointerdown", (e) => {
@@ -3208,13 +3210,14 @@ chatBody.addEventListener("touchmove", (e) => {
   }
   swp.dx = Math.max(0, dx);
   swp.bw.style.transform = "translateX(" + Math.min(swp.dx * 0.7, 96) + "px)";
+  swp.bw.classList.add("swiping"); swp.bw.style.setProperty("--sw", Math.min(swp.dx / 70, 1));
   if (swp.dx >= 70 && !swp.buzz) { swp.buzz = true; if (navigator.vibrate) navigator.vibrate(8); }
 }, { passive: true });
 function swpEnd() {
   if (!swp) return;
   const s = swp; swp = null;
   if (!s.on) return;
-  s.bw.classList.add("swb"); s.bw.style.transform = "";
+  s.bw.classList.add("swb"); s.bw.style.transform = ""; s.bw.classList.remove("swiping");
   setTimeout(() => s.bw.classList.remove("swb"), 260);
   if (s.dx >= 70) setReply(s.bw.dataset.m);
 }
@@ -3330,7 +3333,6 @@ async function startCall() {
   if (call.state !== "idle") return toast("You're already in a call.");
   const c = chat.conv;
   if (!c || c.status !== "accepted") return toast("You can call once your message request is accepted.");
-  if (!online.has(chat.uid)) return toast("They're offline right now.");
   if (!window.RTCPeerConnection || !navigator.mediaDevices) return toast("Calls aren't supported in this browser.");
   const peer = chat.uid;
   call.state = "starting";
@@ -3343,7 +3345,7 @@ async function startCall() {
   call.role = "caller";
   call.state = "ringing";
   callShow("out", peer);
-  callStat("Calling...");
+  callStat(online.has(peer) ? "Ringing..." : "Calling...");
   try { await callOffer(); } catch (e) { toast("Couldn't start the call."); return callEnd("ended"); }
   call.ring = setTimeout(() => { if (call.state === "ringing") { toast("No answer."); callEnd("missed"); } }, 45000);
 }
@@ -3464,6 +3466,8 @@ function fitNow() {
   const vv = window.visualViewport;
   if (!vv || !chat.open) return;
   const c = $("#chat");
+  // Home Screen app with the keyboard closed: let CSS fill the whole screen
+  if (navigator.standalone && screen.height - vv.height < 150) { c.style.height = c.style.top = ""; chatBody.scrollTop = chatBody.scrollHeight; return; }
   c.style.height = vv.height + "px";
   c.style.top = vv.offsetTop + "px";
   chatBody.scrollTop = chatBody.scrollHeight;
@@ -3531,7 +3535,7 @@ function startInbox() {
   presCh = sb.channel("mixo-online", { config: { presence: { key: meId() } } });
   presCh.on("broadcast", { event: "mod" }, (m) => onMod(m.payload))
       .on("presence", { event: "join" }, (j) => { if (R && R.isHost) { const bl = BL(); (j.newPresences || []).forEach((p) => { if (p.id && bl.has(p.id)) sendMod("block", p.id, true); }); } })
-      .on("presence", { event: "sync" }, () => { online = new Set(Object.keys(presCh.presenceState())); paintOnline(); if (typeof cxRenderRecent === "function") cxRenderRecent(); })
+      .on("presence", { event: "sync" }, () => { online = new Set(Object.keys(presCh.presenceState())); paintOnline(); if (call.role === "caller" && call.state === "ringing") callStat(online.has(call.peer) ? "Ringing..." : "Calling..."); if (typeof cxRenderRecent === "function") cxRenderRecent(); })
     .subscribe(async (s) => { if (s === "SUBSCRIBED") await presCh.track({ at: Date.now() }); });
   callCh = sb.channel("calls-" + meId())
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "calls" }, onCallInsert)
@@ -6308,22 +6312,7 @@ function trFresh(el) {
     try {
       const box = $("#qrBox"); if (!box || !box.querySelector("svg")) return;
       const u = (MIXO.profile || {}).username, link = location.href.split("#")[0] + "#u=" + encodeURIComponent(u);
-      const q = qrcode(0, "H"); q.addData(link); q.make();
-      const n = q.getModuleCount(), S = 10, W = (n + 2) * S, mid = n / 2, hole = Math.max(5, Math.round(n * 0.22));
-      const fin = (r, c) => (r < 7 && c < 7) || (r < 7 && c >= n - 7) || (r >= n - 7 && c < 7);
-      let dots = "";
-      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
-        if (!q.isDark(r, c) || fin(r, c) || (Math.abs(r - mid + .5) < hole / 2 + 1 && Math.abs(c - mid + .5) < hole / 2 + 1)) continue;
-        const d = Math.round(Math.hypot(r - mid, c - mid) * 28);
-        dots += `<circle class="qd" cx="${(c + 1.5) * S}" cy="${(r + 1.5) * S}" r="${S * .46}" style="animation-delay:${d}ms"/>`;
-      }
-      const eye = (r, c) => { const x = (c + 1) * S, y = (r + 1) * S; return `<g class="qe"><rect x="${x}" y="${y}" width="${7 * S}" height="${7 * S}" rx="${2.4 * S}" fill="url(#qg)"/><rect x="${x + S}" y="${y + S}" width="${5 * S}" height="${5 * S}" rx="${1.6 * S}" fill="#0a1650"/><rect x="${x + 2 * S}" y="${y + 2 * S}" width="${3 * S}" height="${3 * S}" rx="${S}" fill="url(#qg)"/></g>`; };
-      const av = (MIXO.profile || {}).avatar_url, ini = esc((u || "M")[0].toUpperCase());
-      box.innerHTML = `<div class="qr-t"><i class="qr-ring"></i><i class="qr-ring r2"></i>
-        <svg viewBox="0 0 ${W} ${W}" class="qr-svg"><defs><linearGradient id="qg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#46d3ff"/><stop offset="1" stop-color="#8a5bff"/></linearGradient><linearGradient id="qs" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient><clipPath id="qc"><rect width="${W}" height="${W}"/></clipPath></defs>
-        <g fill="url(#qg)">${dots}</g>${eye(0, 0)}${eye(0, n - 7)}${eye(n - 7, 0)}
-        <rect class="qs" x="-${W}" y="0" width="${W * .6}" height="${W}" fill="url(#qs)" clip-path="url(#qc)"/></svg>
-        <div class="qr-av">${av ? `<img src="${esc(av)}" alt="">` : ini}</div></div>`;
+      mixoQr(box, link, (MIXO.profile || {}).avatar_url, esc((u || "M")[0].toUpperCase()));
     } catch (e) {}
   };
 })();
@@ -8907,4 +8896,457 @@ html body #callUI#callUI[data-mode="in"]{top:auto!important;bottom:0!important;h
 #connect .cx-deck .pc.noone{margin-left:auto!important;margin-right:auto!important}
 `;
   document.head.appendChild(css);
+}
+// ============ SQUADS ============
+(function squads() {
+  const P = { mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3", stick: "M5 4h14v9l-7 7H5zM12 20v-7h7M9 9h.01M14 9h.01", people: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c1-7 13-7 14 0M16 4a4 4 0 0 1 0 7M19 15c2 1 3 3 3 6", gear: "M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4", menu: "M4 6h16M4 12h16M4 18h16", squad: "M12 3l8 3v6c0 5-3.5 7.8-8 9-4.5-1.2-8-4-8-9V6zM9.5 10a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M8 16c1-3 7-3 8 0", find: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4", plus: "M12 5v14M5 12h14", mail: "M4 6h16v12H4zM4 7l8 6 8-6", hash: "M9 4L7 20M17 4l-2 16M5 9h15M4 15h15", horn: "M4 10v4h3l9 5V5l-9 5zM19 9v6", media: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4", send: "M21 3L3 11l7 3 3 7zM10 14l11-11", invite: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c1-7 13-7 14 0M19 8v6M16 11h6", out: "M10 4H5v16h5M14 8l4 4-4 4M18 12H9", trash: "M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13" };
+  function art(n) { return `<svg class="sq-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`; }
+  const nothing = (t) => `<div class="sq-empty"><img src="ERROR.PNG" alt="${t}"></div>`;
+  const chanArt = (n, k) => k === "voice" ? art("horn") : k === "video" ? art("media") : art(n === "announcements" ? "horn" : n === "media" ? "media" : "hash");
+  const badge = (name) => `<span class="sq-badge">${art("squad")}<i>${esc([...name][0] || "")}</i></span>`, face = (x) => x.avatar_url ? `<img class="sq-badge" src="${esc(x.avatar_url)}" alt="">` : badge(x.name);
+  // a small bottom sheet with its own text box (invite, new channel)
+  function ask(title, hint, ok) {
+    const w = document.createElement("form"); w.className = "sq-ask";
+    w.innerHTML = `<div><b>${title}</b><input placeholder="${hint}" maxlength="200" autocapitalize="none" required><span><button type="button">Cancel</button><button>${ok}</button></span></div>`;
+    pg.appendChild(w);
+    return new Promise((res) => { const done = (v) => { w.remove(); res(v); }; w.querySelector("button").onclick = () => done(""); w.onsubmit = (e) => { e.preventDefault(); done(w.querySelector("input").value.trim()); }; });
+  }
+  const inbox$ = $("#inbox"); if (!inbox$) return;
+  const el = (id, html) => { const d = document.createElement("div"); d.id = id; d.className = "hidden"; d.innerHTML = html || ""; $("#app").appendChild(d); return d; };
+  const btn = document.createElement("button"); btn.type = "button"; btn.id = "sqDots"; btn.innerHTML = art("menu"); btn.setAttribute("aria-label", "Squads menu"); inbox$.appendChild(btn);
+  const menu = document.createElement("div"); menu.id = "sqMenu"; menu.className = "hidden";
+  menu.innerHTML = [["mine", "Squads"], ["find", "Discover Squads"], ["new", "Create a Squad"], ["inv", "Squad Invitations"]].map(([k, t]) => `<button type="button" data-k="${k}">${art(k === "mine" ? "squad" : k === "new" ? "plus" : k === "inv" ? "mail" : "find")}${t}</button>`).join("");
+  inbox$.appendChild(menu);
+  const pg = el("sqPg");
+  let tab = "mine", sq = null, role = null, chans = [], ch = null, sub = null;
+  const fail = (e) => toast(/squad.*(does not exist|schema cache)|could not find/i.test(e.message) ? "Run mixo_squads.sql in Supabase first." : e.code === "23505" ? "Already taken or already added." : e.message);
+  const head = (title, extra = "") => `<header><button type="button" data-a="back" aria-label="Back">${icon("back")}</button><h2>${esc(title)}</h2>${extra}</header>`;
+  let call_ = null;
+  const hang = () => { const c = call_; call_ = null; if (!c) return; c.tracks.forEach((t) => t.close()); c.client.leave(); };
+  const unsub = () => { hang(); if (sub) sb.removeChannel(sub); sub = null; };
+  const close = () => { unsub(); pg.classList.add("hidden"); menu.classList.add("hidden"); };
+
+  async function home(t) {
+    unsub(); sq = null; tab = t; pg.classList.remove("hidden");
+    pg.innerHTML = head("Squads", `<button type="button" data-a="new" class="sq-main">${art("plus")}Create</button>`) +
+      `<nav>${[["mine", "My Squads"], ["find", "Discover"], ["inv", "Invitations"]].map(([k, n]) => `<button type="button" data-t="${k}" class="${k === t ? "on" : ""}">${n}</button>`).join("")}</nav><input id="sqQ" placeholder="Search name or category"><div class="sq-body"></div>`;
+    const [all, mine, inv] = pg.cache && Date.now() - pg.at < 30000 ? pg.cache : await Promise.all([
+      sb.from("squads").select("*, squad_members(count)").order("created_at", { ascending: false }),
+      sb.from("squad_members").select("squad_id").eq("user_id", meId()),
+      sb.from("squad_invites").select("squad_id").eq("user_id", meId())]);
+    const err = all.error || mine.error || inv.error; if (err) { $("#sqPg .sq-body").textContent = "Couldn't load Squads."; return fail(err); }
+    if (sq || tab !== t || !$("#sqQ")) return;
+    pg.cache = [all, mine, inv]; pg.at = Date.now();
+    const joined = new Set(mine.data.map((x) => x.squad_id)), invited = new Set(inv.data.map((x) => x.squad_id));
+    const list = all.data.filter((s) => t === "mine" ? joined.has(s.id) : !joined.has(s.id) && (t === "inv" ? invited.has(s.id) : s.is_public));
+    const draw = () => {
+      const q = $("#sqQ").value.toLowerCase();
+      $("#sqPg .sq-body").innerHTML = list.filter((s) => (s.name + " " + s.category + " " + s.description).toLowerCase().includes(q)).map((s) =>
+        `<article>${face(s)}<div><b>${esc(s.name)}</b><small>${s.is_public ? "Public" : "Private"} · ${esc(s.category)} · ${s.squad_members[0].count} members</small><p>${esc(s.description)}</p></div><button type="button" data-a="${joined.has(s.id) ? "open" : "join"}" data-id="${s.id}">${joined.has(s.id) ? "Open" : "Join"}</button></article>`).join("") || nothing("Nothing here yet.");
+    };
+    if (t === "find") $("#sqQ").insertAdjacentHTML("afterend", `<button type="button" data-a="link">${art("invite")}Join with invite link</button>`);
+    $("#sqQ").oninput = draw; draw(); pg.list = list;
+  }
+
+  async function upload(file) {
+    const video = file.type.startsWith("video"), bucket = video ? "videos" : "avatars";
+    const blob = video || file.type === "image/gif" ? file : await compressImage(file, 1200, 0.85);
+    const path = `${meId()}/squad-${Date.now()}.${video ? "mp4" : blob === file ? "gif" : "jpg"}`;
+    const r = await sb.storage.from(bucket).upload(path, blob, { contentType: blob.type });
+    if (r.error) throw r.error;
+    return sb.storage.from(bucket).getPublicUrl(path).data.publicUrl;
+  }
+  function form(edit) {
+    unsub(); pg.classList.remove("hidden"); pg.dataset.v = edit ? "sub" : "";
+    const cats = "General,Gaming,Music,Anime,Entertainment,Friendship,Relationships,Technology,Business,Education,Sports,Art".split(",");
+    const v0 = edit ? sq : {};
+    pg.innerHTML = head(edit ? "Squad settings" : "Create a Squad") + `<form>${[["ban", "Add a banner", "image/*,video/mp4", "media"], ["pic", "Add a picture", "image/*", "squad"]].map(([n, t, acc, i]) => `<label class="sq-up ${n}">${art(i)}<b>${t}</b><input type="file" name="${n}" accept="${acc}" hidden></label>`).join("")}<input name="name" placeholder="Squad name" required minlength="2" maxlength="40" value="${esc(v0.name || "")}">${edit ? "" : `<input name="handle" placeholder="username (a-z, 0-9, _)" required pattern="[a-z0-9_]{3,24}" autocapitalize="none"><div class="sq-cats">${cats.map((c, i) => `<label><input type="radio" name="category" value="${c}"${i ? "" : " checked"}><span>${c}</span></label>`).join("")}</div><label class="sq-tog"><span><b>Private Squad</b><small>Invite only</small></span><input type="checkbox" name="private"></label>`}${!edit || !sq.is_public ? `<textarea name="question" class="sq-q" maxlength="150" placeholder="Question people answer to join">${esc(v0.question || "")}</textarea>` : ""}<label class="sq-tog"><span><b>Photos and videos</b><small>Members can send them</small></span><input type="checkbox" name="media"${v0.allow_media === false ? "" : " checked"}></label><textarea name="description" maxlength="150" placeholder="Description (150 letters)">${esc(v0.description || "")}</textarea><textarea name="rules" maxlength="500" placeholder="Rules (500 letters)">${esc(v0.rules || "")}</textarea><button class="sq-main">${edit ? "Save changes" : "Create Squad"}</button></form>`;
+    if (edit) [["ban", sq.banner_url], ["pic", sq.avatar_url]].forEach(([n, u]) => { if (u && !u.endsWith(".mp4")) pg.querySelector(".sq-up." + n).insertAdjacentHTML("afterbegin", `<img src="${esc(u)}" alt="">`); });
+    const f = $("#sqPg form");
+    f.onchange = (e) => {
+      const i = e.target; if (i.type !== "file" || !i.files[0]) return;
+      const box = i.parentElement, u = URL.createObjectURL(i.files[0]);
+      box.querySelectorAll("img,video").forEach((n) => n.remove());
+      box.insertAdjacentHTML("afterbegin", i.files[0].type.startsWith("video") ? `<video src="${u}" autoplay muted loop playsinline></video>` : `<img src="${u}" alt="">`);
+      box.classList.add("set");
+    };
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const go_ = f.querySelector(".sq-main");
+      const v = Object.fromEntries(new FormData(f)), { pic, ban } = v;
+      if (!edit && (!pic.size || !ban.size)) return toast("Add a picture and a banner to finish your Squad.");
+      go_.disabled = true;
+      v.allow_media = !!v.media; delete v.media; delete v.pic; delete v.ban;
+      if (!edit) { v.is_public = !v.private; delete v.private; }
+      try {
+        if (ban.size > 20e6) throw new Error("Keep the banner under 20 MB.");
+        let r = edit ? { data: sq } : await sb.from("squads").insert(v).select().single();
+        if (r.error) throw r.error;
+        const up = edit ? v : {};
+        if (pic.size) up.avatar_url = await upload(pic);
+        if (ban.size) up.banner_url = await upload(ban);
+        if (Object.keys(up).length) r = await sb.from("squads").update(up).eq("id", r.data.id).select().single();
+        if (r.error) throw r.error;
+        await open(r.data);
+        if (!edit) friends();
+      } catch (err) { go_.disabled = false; fail(err); }
+    };
+  }
+
+  let nicks = {};
+  function sheet(html) {
+    const w = document.createElement("div"); w.className = "sq-ask"; w.innerHTML = `<div>${html}<button type="button" data-x>Close</button></div>`;
+    pg.appendChild(w); w.addEventListener("click", (e) => { if (e.target === w || e.target.closest("[data-x]")) w.remove(); });
+    return w;
+  }
+  async function invite() {
+    const link = location.origin + location.pathname + "?squad=" + sq.code;
+    const w = sheet(`<b>Join ${esc(sq.name)}</b><div class="sq-qr"></div><small>${esc(link)}</small><button type="button" data-s>Share link</button>`);
+    w.querySelector("[data-s]").onclick = () => navigator.share ? navigator.share({ title: sq.name, url: link }).catch(() => {}) : navigator.clipboard.writeText(link).then(() => toast("Link copied."));
+    $("#qrBox") && ($("#qrBox").innerHTML = "");
+    mixoQr(w.querySelector(".sq-qr"), link, sq.avatar_url, esc([...sq.name][0]));
+  }
+  async function joinCode(text) {
+    const code = text.split("squad=").pop().trim();
+    const p = await sb.rpc("sq_preview", { p_code: code });
+    if (p.error || !p.data.length) return toast("That invite link is not valid.");
+    const s = p.data[0];
+    if (!(await confirmBox(s.name, s.rules || "Join this Squad?", "Join"))) return;
+    let answer = "";
+    if (!s.is_public && !(answer = await ask(esc(s.question || "Why do you want to join?"), "Your answer", "Send request"))) return;
+    const r = await sb.rpc("sq_join", { p_code: code, p_answer: answer });
+    if (r.data === "pending") return toast("Request sent. Wait for approval.");
+    if (r.error) return fail(r.error);
+    const full = await sb.from("squads").select("*").eq("id", s.id).single();
+    pg.classList.remove("hidden"); open(full.data);
+  }
+  const manage = (u, act, val) => sb.rpc("sq_manage", { s: sq.id, u, act, val });
+  async function members() {
+    unsub(); pg.dataset.v = "sub";
+    const r = await sb.from("squad_members").select("user_id, role, nick, profiles(username, display_name, avatar_url)").eq("squad_id", sq.id);
+    if (r.error) return fail(r.error);
+    const boss = role === "owner" || role === "admin";
+    pg.innerHTML = head(`Members (${r.data.length})`) + (boss ? `<button type="button" class="sq-main" data-a="friends">${art("invite")}Add friends</button>` : "") + `<div class="sq-body">${r.data.map((m) => `<article data-u="${m.user_id}">${face({ avatar_url: m.profiles.avatar_url, name: m.profiles.username })}<div><b>${esc(m.nick || m.profiles.display_name || m.profiles.username)}</b><small>${m.role}</small></div></article>`).join("")}</div>`;
+    if (role !== "member") sb.from("squad_requests").select("user_id, answer, profiles(username)").eq("squad_id", sq.id).then((q) => {
+      const box = pg.querySelector(".sq-body");
+      (q.data || []).forEach((x) => {
+        box.insertAdjacentHTML("afterbegin", `<article><div><b>${esc(x.profiles.username)} wants to join</b><small>${esc(x.answer)}</small></div><button type="button">Approve</button><button type="button">Reject</button></article>`);
+        const row = box.firstChild;
+        row.querySelectorAll("button").forEach((btn_, n) => (btn_.onclick = async () => { const r2 = await sb.rpc("sq_decide", { s: sq.id, u: x.user_id, ok: !n }); r2.error ? fail(r2.error) : members(); }));
+      });
+    });
+    pg.querySelector(".sq-body").onclick = (e) => {
+      const u = (e.target.closest("[data-u]") || { dataset: {} }).dataset.u;
+      if (!u || (u !== meId() && !["owner", "admin", "moderator"].includes(role))) return;
+      const acts = [["nick", "", "Change nickname"]].concat(u === meId() ? [] : [["role", "admin", "Make admin"], ["role", "moderator", "Make moderator"], ["role", "member", "Make member"], ["kick", "", "Remove"], ["ban", "", "Block"]]);
+      const w = sheet(acts.map(([a, v, t]) => `<button type="button" data-m="${a}" data-v="${v}">${t}</button>`).join(""));
+      w.onclick = async (ev) => {
+        const b = ev.target.closest("[data-m]"); if (!b) return;
+        const act = b.dataset.m; let val = b.dataset.v; w.remove();
+        if (act === "nick" && !(val = await ask("Nickname", "New nickname", "Save"))) return;
+        const x = await manage(u, act, val);
+        if (x.error) return fail(x.error);
+        if (act === "nick") nicks[u] = val;
+        members();
+      };
+    };
+  }
+  async function friends() {
+    const [a, b] = await Promise.all([sb.from("follows").select("following_id").eq("follower_id", meId()), sb.from("follows").select("follower_id").eq("following_id", meId())]);
+    const back = new Set((b.data || []).map((x) => x.follower_id)), ids = (a.data || []).map((x) => x.following_id).filter((i) => back.has(i));
+    const p = ids.length ? (await sb.from("profiles").select("id, username").in("id", ids)).data || [] : [];
+    const w = sheet("<b>Add friends</b>" + (p.map((x) => `<button type="button" data-f="${x.id}">+ ${esc(x.username)}</button>`).join("") || nothing("Friends appear here when you follow each other.")));
+    w.onclick = async (e) => {
+      const f = e.target.closest("[data-f]"); if (!f) return;
+      const r = await manage(f.dataset.f, "add");
+      if (r.error) return fail(r.error);
+      f.disabled = true; f.textContent = "Added";
+    };
+  }
+  async function react(id, emoji) {
+    const row = { message_id: id, emoji, user_id: meId() };
+    const r = await sb.from("squad_reactions").insert(row);
+    if (r.error && r.error.code === "23505") await sb.from("squad_reactions").delete().match(row);
+    else if (r.error) return fail(r.error);
+    else for (let i = 0; i < 12; i++) {   // emoji burst
+      const n = document.createElement("span"); n.textContent = emoji; n.className = "sq-burst"; n.style.left = Math.random() * 90 + "%"; n.style.animationDelay = Math.random() * 0.3 + "s"; pg.appendChild(n); setTimeout(() => n.remove(), 1500);
+    }
+    load();
+  }
+  // opening an invite link joins the Squad once you're logged in
+  const code = new URLSearchParams(location.search).get("squad");
+  if (code) { const t = setInterval(() => { if (!meId()) return; clearInterval(t); history.replaceState(null, "", location.pathname); joinCode(code); }, 800); }
+
+  const seen = new Map(), mem = new Map();
+  async function open(s) {
+    pg.cache = null; sq = s; pg.dataset.v = "";
+    const use = (d) => { role = d.role; nicks = d.nicks; pg.owner = d.owner; chans = d.chans; };
+    const old = mem.get(s.id);
+    if (old) { use(old); show(chans[0]); }
+    const [n, c] = await Promise.all([
+      sb.from("squad_members").select("user_id, nick, role, profiles(avatar_url)").eq("squad_id", s.id),
+      sb.from("squad_channels").select("*").eq("squad_id", s.id).order("created_at")]);
+    if (n.error || c.error) return fail(n.error || c.error);
+    if (sq !== s) return;
+    const d = { role: (n.data.find((x) => x.user_id === meId()) || {}).role, nicks: Object.fromEntries(n.data.map((x) => [x.user_id, x.nick])), owner: ((n.data.find((x) => x.role === "owner") || {}).profiles || {}).avatar_url, chans: c.data.sort((a, b) => (a.kind !== "text") - (b.kind !== "text")) };
+    mem.set(s.id, d); use(d);
+    if (!old || JSON.stringify(old) !== JSON.stringify(d)) show(chans[0]);
+  }
+
+  async function show(c) {
+    unsub(); ch = c; pg.reply = null;
+    const at = (pg.querySelector("header + nav, .sq-ban + nav") || {}).scrollLeft || 0;
+    const boss = role === "owner" || role === "admin";
+    const top = (i, a, l) => `<button type="button" data-a="${a}" aria-label="${l}">${art(i)}</button>`, bn = sq.banner_url;
+    pg.innerHTML = head(sq.name, top("people", "members", "Members") + top("invite", "invite", "Invite") + (boss ? top("plus", "chan", "Add channel") + top("gear", "set", "Settings") : "")) +
+      (bn ? (bn.endsWith(".mp4") ? `<video class="sq-ban" src="${esc(bn)}" autoplay muted loop playsinline></video>` : `<img class="sq-ban" src="${esc(bn)}" alt="">`) : "") +
+      `<nav>${chans.map((x) => `<button type="button" data-c="${x.id}" class="${x.id === c.id ? "on" : ""}">${chanArt(x.name, x.kind)}${esc(x.name)}</button>`).join("")}</nav><div class="sq-body"></div>` +
+      (!c.staff_only || boss || role === "moderator" ? `<form><button type="button" data-a="stick" aria-label="Stickers">${art("stick")}</button><button type="button" data-a="file" aria-label="Photo or video">${art("plus")}</button><input placeholder="Message…" maxlength="2000"><button aria-label="Send or record"><span class="m">${art("mic")}</span><span class="s">${art("send")}</span></button><input type="file" accept="image/*,video/*" hidden></form><div class="sq-stick hidden">No stickers yet</div>` : '<p class="sq-note">Only staff can post here.</p>') +
+      `<button type="button" class="sq-exit" data-a="${role === "owner" ? "delete" : "leave"}">${art(role === "owner" ? "trash" : "out")}${role === "owner" ? "Delete Squad" : "Leave Squad"}</button>`;
+    if (c.kind && c.kind !== "text") room(c);
+    if (f_()) f_().onchange = (e) => e.target.files[0] && sendMedia_(c, e.target.files[0]);
+    if (seen.has(c.id)) draw(c, seen.get(c.id));
+    const nv = pg.querySelector("nav"); nv.scrollLeft = at;
+    const f = $("#sqPg form");
+    if (f) f.onsubmit = async (e) => {
+      e.preventDefault();
+      const i = f.querySelector("input"), body = i.value.trim(); if (!body) return record(c, i);
+      $("#sqPg .sq-body").insertAdjacentHTML("beforeend", `<div class="me">${esc(body)}</div>`); $("#sqPg .sq-body").scrollTop = 1e9;
+      i.value = "";
+      const r = await sb.from("squad_messages").insert({ channel_id: c.id, body, reply: pg.reply });
+      if (r.error) { i.value = body; return fail(r.error); }
+      pg.reply = null; i.placeholder = "Message…";
+      load();
+    };
+    let wait; const soon = () => { clearTimeout(wait); wait = setTimeout(load, 150); };
+    sub = sb.channel("squad-" + c.id).on("postgres_changes", { event: "*", schema: "public", table: "squad_messages", filter: "channel_id=eq." + c.id }, soon).on("postgres_changes", { event: "*", schema: "public", table: "squad_reactions" }, soon).subscribe();
+    load();
+  }
+
+  function room(c) {
+    const box = $("#sqPg .sq-body"), f = $("#sqPg .sq-body + form, #sqPg .sq-note"); if (f) f.remove();
+    box.innerHTML = `<div class="sq-room"></div><div class="sq-ctl"><button type="button" class="sq-main">Join voice room</button></div>`;
+    box.querySelector("button").onclick = async (ev) => {
+      if (!window.AgoraRTC) return toast("Calls are still loading. Try again.");
+      ev.target.disabled = true;
+      const client = AgoraRTC.createClient({ mode: "rtc", codec: "vp8" }), me = { client, tracks: [] }, name = "sq_" + c.id;
+      hang(); call_ = me;
+      const grid = box.querySelector(".sq-room");
+      const tile = (id, label) => {
+        let t = grid.querySelector(`[data-id="${id}"]`);
+        if (!t) { t = document.createElement("div"); t.dataset.id = id; t.innerHTML = `<span>${label}</span>`; grid.appendChild(t); }
+        return t;
+      };
+      client.on("user-published", async (u, type) => { await client.subscribe(u, type); if (type === "audio") { tile(u.uid, "Member"); u.audioTrack.play(); } else u.videoTrack.play(tile(u.uid, "Member")); });
+      client.on("user-joined", (u) => tile(u.uid, "Member"));
+      client.on("user-left", (u) => { const t = grid.querySelector(`[data-id="${u.uid}"]`); if (t) t.remove(); });
+      client.enableAudioVolumeIndicator();
+      client.on("volume-indicator", (v) => v.forEach((x) => { const t = grid.querySelector(`[data-id="${x.uid || "me"}"]`); if (t) t.classList.toggle("talk", x.level > 5); }));
+      try {
+        const t = await sb.functions.invoke(AGORA.tokenFn, { body: { channel: name } }).catch(() => ({}));
+        const uid = await client.join(AGORA.appId, name, (t.data && t.data.token) || null, null);
+        const mic = await AgoraRTC.createMicrophoneAudioTrack(); me.tracks.push(mic);
+        if (call_ !== me) return me.tracks.forEach((x) => x.close()), client.leave();
+        await client.publish(me.tracks);
+        const mine = tile("me", "You");
+        client.on("volume-indicator", (v) => mine.classList.toggle("talk", v.some((x) => x.uid === uid && x.level > 5)));
+        const ctl = box.querySelector(".sq-ctl");
+        ctl.innerHTML = '<button type="button">Mute</button><button type="button">Leave</button><button type="button">Camera</button>' + (navigator.mediaDevices.getDisplayMedia ? '<button type="button">Share screen</button>' : "");
+        let video = null;
+        const share = async (kind) => {
+          const was = video && video.kind_;
+          if (video) { await client.unpublish(video); video.close(); me.tracks = [mic]; video = null; }
+          if (was === kind) return;
+          try {
+            video = kind === "cam" ? await AgoraRTC.createCameraVideoTrack() : await AgoraRTC.createScreenVideoTrack({}, "disable");
+            video.kind_ = kind; me.tracks.push(video); await client.publish(video); video.play(mine);
+          } catch (e) { toast("Couldn't start: " + (e.code || e.message)); }
+        };
+        ctl.children[2].onclick = () => share("cam");
+        if (ctl.children[3]) ctl.children[3].onclick = () => share("screen");
+        let off = false;
+        ctl.firstChild.onclick = () => { off = !off; mic.setEnabled(!off); ctl.firstChild.textContent = off ? "Unmute" : "Mute"; };
+        ctl.lastChild.onclick = () => show(c);
+      } catch (e) { toast("Call failed: " + (e.code || e.message)); show(c); }
+    };
+  }
+
+  const f_ = () => pg.querySelector('form input[type="file"]');
+  let rec = null;
+  async function sendMedia_(c, file) {
+    const kind = file.type.split("/")[0];
+    if (!sq.allow_media && kind !== "audio" && role === "member") return toast("Photos and videos are off in this Squad.");
+    if (file.size > 25e6) return toast("Keep it under 25 MB.");
+    toast("Sending…");
+    const blob = kind === "image" && file.type !== "image/gif" ? await compressImage(file, 1280, 0.8) : file;
+    const path = `${meId()}/${Date.now()}.${(blob.type.split("/")[1] || "bin").split(";")[0]}`;
+    const up = await sb.storage.from("squad-media").upload(path, blob, { contentType: blob.type });
+    if (up.error) return fail(up.error);
+    const r = await sb.from("squad_messages").insert({ channel_id: c.id, body: kind === "audio" ? "Voice message" : kind === "video" ? "Video" : "Photo", media_kind: kind, media_url: sb.storage.from("squad-media").getPublicUrl(path).data.publicUrl });
+    r.error ? fail(r.error) : load();
+  }
+  async function record(c, input) {
+    if (rec) return rec.stop();
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { return toast("Allow the microphone to send voice notes."); }
+    const chunks = []; rec = new MediaRecorder(stream);
+    rec.ondataavailable = (e) => chunks.push(e.data);
+    rec.onstop = () => {
+      const type = (rec.mimeType || "audio/mp4").split(";")[0]; rec = null;
+      stream.getTracks().forEach((t) => t.stop()); input.placeholder = "Message…";
+      if (ch === c && input.isConnected) sendMedia_(c, new Blob(chunks, { type }));
+    };
+    rec.start(); input.placeholder = "Recording… tap the mic to send";
+  }
+
+  async function load() {
+    if (ch.kind && ch.kind !== "text") return;
+    const c = ch, r = await sb.from("squad_messages").select("*, profiles!squad_messages_user_id_fkey(username, avatar_url), squad_reactions(emoji, user_id)").eq("channel_id", c.id).order("id", { ascending: false }).limit(100);
+    const box = $("#sqPg .sq-body");
+    if (r.error) return fail(r.error);
+    if (!box || c !== ch) return;
+    const staff = ["owner", "admin", "moderator"].includes(role);
+    const list = r.data.reverse(); seen.set(c.id, list); draw(c, list);
+  }
+  function draw(c, list) {
+    const box = $("#sqPg .sq-body"); pg.msgs = list;
+    const pins = pg.msgs.filter((m) => m.pinned);
+    const boss_ = ["owner", "admin", "moderator"].includes(role);
+    const rules = c.slug === "rules" ? `<section class="sq-rules">${pg.owner ? `<img src="${esc(pg.owner)}" alt="">` : ""}<div>${boss_ ? `<button type="button" data-a="rules">${art("gear")}Edit</button>` : ""}<b>Squad rules</b><p>${esc(sq.rules || "No rules yet.")}</p></div></section>` : "";
+    const html = rules + pins.map((m) => `<article><small>📌 ${esc(m.body.slice(0, 80))}</small></article>`).join("") + (pg.msgs.map((m) => {
+      const p = m.profiles || {}, who = m.bot ? "MIXO Bot" : nicks[m.user_id] || p.username || "member";
+      if (m.bot) return `<div data-msg="${m.id}" class="bot"><img src="apple-touch-icon.png" alt=""><p><small><b>Mixo</b><svg viewBox="0 0 24 24" class="sq-ok"><path d="M12 1l3 3 4 0 0 4 3 4-3 4 0 4-4 0-3 3-3-3-4 0 0-4-3-4 3-4 0-4 4 0z"/><path d="M8 12l3 3 5-6"/></svg> · ${new Date(m.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</small>${esc(m.body).replace("#rules", '<button type="button" data-a="torules">#rules</button>')}</p></div>`;
+      return `<div data-msg="${m.id}" class="${m.bot ? "bot" : m.user_id === meId() ? "me" : ""}"><small>${p.avatar_url && !m.bot ? `<img src="${esc(p.avatar_url)}" alt="">` : ""}${esc(who)} · ${new Date(m.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</small>${m.reply ? `<q>${esc(m.reply)}</q>` : ""}${m.media_kind === "image" ? `<img class="sq-pic" src="${esc(m.media_url)}" alt="">` : m.media_kind ? `<${m.media_kind} src="${esc(m.media_url)}" controls playsinline preload="metadata"></${m.media_kind}>` : esc(m.body)}<span>${[...new Set(m.squad_reactions.map((x) => x.emoji))].map((x) => `<em>${esc(x)} ${m.squad_reactions.filter((y) => y.emoji === x).length}</em>`).join(" ")}</span></div>`;
+    }).join("") || (rules ? "" : nothing("No messages yet. Say hello.")));
+    if (box.__h === html) return;
+    box.__h = html; box.innerHTML = html;
+    box.scrollTop = box.scrollHeight;
+  }
+
+  btn.onclick = (e) => { e.stopPropagation(); menu.classList.toggle("hidden"); };
+  document.addEventListener("click", () => menu.classList.add("hidden"));
+  menu.onclick = (e) => { const k = (e.target.closest("[data-k]") || { dataset: {} }).dataset.k; if (k) k === "new" ? form() : home(k); };
+  $$("#nav [data-page]").forEach((b) => b.addEventListener("click", close));
+
+  let hold;
+  pg.addEventListener("pointerdown", (e) => {
+    const chip = e.target.closest("[data-c]");
+    if (chip && (role === "owner" || role === "admin")) hold = setTimeout(async () => {
+      tick();
+      const name = await ask("Rename channel", "New name", "Save");
+      if (!name) return;
+      const r = await sb.from("squad_channels").update({ name: name.slice(0, 30) }).eq("id", chip.dataset.c);
+      r.error ? fail(r.error) : open(sq);
+    }, 500);
+    const el_ = e.target.closest("[data-msg]"); if (!el_) return;
+    hold = setTimeout(() => {
+      const m = pg.msgs.find((x) => String(x.id) === el_.dataset.msg), staff = ["owner", "admin", "moderator"].includes(role);
+      const done = async (q) => { const r = await q; r.error ? fail(r.error) : load(); };
+      tick();
+      const bar = document.createElement("div"); bar.className = "rbar sq-rbar";
+      const acts = [["r", "cmreply"], ["c", "save"], staff && ["p", "star"], m.user_id !== meId() && ["x", "x"], (staff || m.user_id === meId()) && ["d", "trash"]].filter(Boolean);
+      bar.innerHTML = ["❤️", "😂", "🔥", "👍", "😮", "😢"].map((x) => `<button type="button" data-e="${x}">${x}</button>`).join("") + acts.map(([k, i]) => `<button type="button" data-k="${k}">${icon(i)}</button>`).join("");
+      document.body.appendChild(bar);
+      bar.style.top = Math.max(70, el_.getBoundingClientRect().top - 100) + "px";
+      const away = (ev) => { if (!bar.contains(ev.target)) { bar.remove(); document.removeEventListener("pointerdown", away, true); } };
+      document.addEventListener("pointerdown", away, true);
+      bar.onclick = (ev) => {
+        const t = ev.target.closest("button"); if (!t) return; bar.remove(); document.removeEventListener("pointerdown", away, true);
+        const { e: emo, k } = t.dataset;
+        if (emo) return react(m.id, emo);
+        if (k === "r") { const i = pg.querySelector("form input"); if (i) { pg.reply = m.body.slice(0, 80); i.placeholder = "Reply to: " + pg.reply; i.focus(); } }
+        if (k === "c") navigator.clipboard.writeText(m.body).then(() => toast("Copied."));
+        if (k === "p") done(sb.rpc("sq_pin", { m: m.id }));
+        if (k === "x") mixoReport("squad", m.id, m.body);
+        if (k === "d") done(sb.from("squad_messages").delete().eq("id", m.id));
+      };
+    }, 380);
+  });
+  ["pointerup", "pointermove", "pointercancel"].forEach((v) => pg.addEventListener(v, () => clearTimeout(hold), true));
+  pg.addEventListener("contextmenu", (e) => { if (!e.target.closest("input,textarea")) e.preventDefault(); });
+  pg.onclick = async (e) => {
+    const b = e.target.closest("button"); if (!b || b.closest(".sq-ask")) return;
+    const { a, t, c, id } = b.dataset;
+    if (t) return home(t);
+    if (c) return show(chans.find((x) => x.id === c));
+    if (a === "back" && pg.dataset.v === "sub" && sq) return open(sq);
+    if (a === "back") return sq || pg.querySelector("form") ? home("mine") : close();
+    if (a === "new") return form();
+    if (a === "set") return form(true);
+    if (a === "members") return members();
+    if (a === "friends") return friends();
+    if (a === "invite") return invite();
+    if (a === "link") { const v = await ask("Join a Squad", "Paste the invite link", "Join"); return v && joinCode(v); }
+    if (a === "rules") {
+      const w = sheet(`<b>Squad rules</b><textarea maxlength="500" rows="7">${esc(sq.rules || "")}</textarea><button type="button" data-s>Save</button>`);
+      w.querySelector("[data-s]").onclick = async () => { const t = w.querySelector("textarea").value.trim(); const r = await sb.rpc("sq_rules", { s: sq.id, t }); if (r.error) return fail(r.error); sq.rules = t; w.remove(); show(ch); };
+      return;
+    }
+    if (a === "file") return f_().click();
+    if (a === "torules") return show(chans.find((x) => x.slug === "rules"));
+    if (a === "stick") return pg.querySelector(".sq-stick").classList.toggle("hidden");
+    if (a === "open") return open(pg.list.find((x) => x.id === id));
+    if (a === "join") {
+      const s = pg.list.find((x) => x.id === id);
+      if (s.rules && !(await confirmBox("Squad rules", s.rules, "Join"))) return;
+      const r = await sb.from("squad_members").insert({ squad_id: id });
+      return r.error ? fail(r.error) : open(s);
+    }
+    if (a === "del") { const r = await sb.from("squad_messages").delete().eq("id", id); return r.error ? fail(r.error) : load(); }
+    if (a === "chan") {
+      const w = sheet(`<b>New channel</b><input maxlength="30" placeholder="Channel name">${[["text", "hash", "Text", "Messages and reactions"], ["voice", "horn", "Voice & video", "Talk, camera and screen"]].map(([k, i, t, d], n) => `<label class="sq-kind">${art(i)}<span><b>${t}</b><small>${d}</small></span><input type="radio" name="k" value="${k}"${n ? "" : " checked"}></label>`).join("")}<button type="button" data-s class="sq-main">Create channel</button>`);
+      w.querySelector("[data-s]").onclick = async () => {
+        const name = w.querySelector("input").value.trim(), kind = w.querySelector(":checked").value;
+        if (!name) return toast("Give the channel a name.");
+        const r = await sb.from("squad_channels").insert({ squad_id: sq.id, name, kind });
+        r.error ? fail(r.error) : open(sq);
+      };
+      return;
+    }
+    if (a === "leave" && await confirmBox("Leave this Squad?", "You can lose access if it is private.", "Leave")) {
+      const r = await sb.from("squad_members").delete().eq("squad_id", sq.id).eq("user_id", meId());
+      return r.error ? fail(r.error) : home("mine");
+    }
+    if (a === "delete" && await confirmBox("Delete this Squad?", "This removes it for everyone, permanently.", "Delete")) {
+      const r = await sb.from("squads").delete().eq("id", sq.id);
+      return r.error ? fail(r.error) : home("mine");
+    }
+  };
+})();
+
+// Page-entry animations finish at once. Video, likes and looping indicators are left alone.
+document.addEventListener("animationstart", (e) => {
+  const t = e.target;
+  if (!t.closest(".page") || t.closest(".clip") || /like|heart|cpop|fx/i.test(e.animationName)) return;
+  t.getAnimations().forEach((a) => { if (a.animationName === e.animationName && a.effect.getTiming().iterations !== Infinity) a.finish(); });
+}, true);
+
+// a small tick in the hand (Android; iPhones only up to iOS 26.4)
+function tick() {
+  if (navigator.vibrate) return navigator.vibrate(12);
+  const l = document.createElement("label"); l.innerHTML = '<input type="checkbox" switch>'; l.style.display = "none";
+  document.head.appendChild(l); l.click(); l.remove();
+}
+async function mixoReport(kind, id, body) {
+  const r = await sb.from("mixo_reports").insert({ kind, message_id: String(id), body: String(body).slice(0, 2000) });
+  toast(r.error ? "Couldn't send the report." : "Report sent.");
+}
+
+function mixoQr(box, link, av, ini) {
+  const q = qrcode(0, "H"); q.addData(link); q.make();
+      const n = q.getModuleCount(), S = 10, W = (n + 2) * S, mid = n / 2, hole = Math.max(5, Math.round(n * 0.22));
+      const fin = (r, c) => (r < 7 && c < 7) || (r < 7 && c >= n - 7) || (r >= n - 7 && c < 7);
+      let dots = "";
+      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+        if (!q.isDark(r, c) || fin(r, c) || (Math.abs(r - mid + .5) < hole / 2 + 1 && Math.abs(c - mid + .5) < hole / 2 + 1)) continue;
+        const d = Math.round(Math.hypot(r - mid, c - mid) * 28);
+        dots += `<circle class="qd" cx="${(c + 1.5) * S}" cy="${(r + 1.5) * S}" r="${S * .46}" style="animation-delay:${d}ms"/>`;
+      }
+      const eye = (r, c) => { const x = (c + 1) * S, y = (r + 1) * S; return `<g class="qe"><rect x="${x}" y="${y}" width="${7 * S}" height="${7 * S}" rx="${2.4 * S}" fill="url(#qg)"/><rect x="${x + S}" y="${y + S}" width="${5 * S}" height="${5 * S}" rx="${1.6 * S}" fill="#0a1650"/><rect x="${x + 2 * S}" y="${y + 2 * S}" width="${3 * S}" height="${3 * S}" rx="${S}" fill="url(#qg)"/></g>`; };
+      
+      box.innerHTML = `<div class="qr-t"><i class="qr-ring"></i><i class="qr-ring r2"></i>
+        <svg viewBox="0 0 ${W} ${W}" class="qr-svg"><defs><linearGradient id="qg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#46d3ff"/><stop offset="1" stop-color="#8a5bff"/></linearGradient><linearGradient id="qs" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient><clipPath id="qc"><rect width="${W}" height="${W}"/></clipPath></defs>
+        <g fill="url(#qg)">${dots}</g>${eye(0, 0)}${eye(0, n - 7)}${eye(n - 7, 0)}
+        <rect class="qs" x="-${W}" y="0" width="${W * .6}" height="${W}" fill="url(#qs)" clip-path="url(#qc)"/></svg>
+        <div class="qr-av">${av ? `<img src="${esc(av)}" alt="">` : ini}</div></div>`;
 }
