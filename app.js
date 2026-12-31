@@ -3534,7 +3534,7 @@ function startInbox() {
     .subscribe((s) => { rtOK = s === "SUBSCRIBED"; });
   presCh = sb.channel("mixo-online", { config: { presence: { key: meId() } } });
   presCh.on("broadcast", { event: "mod" }, (m) => onMod(m.payload))
-      .on("presence", { event: "join" }, (j) => { if (R && R.isHost) { const bl = BL(); (j.newPresences || []).forEach((p) => { if (p.id && bl.has(p.id)) sendMod("block", p.id, true); }); } })
+      .on("presence", { event: "join" }, (j) => { if (typeof R !== "undefined" && R && R.isHost) { const bl = BL(); (j.newPresences || []).forEach((p) => { if (p.id && bl.has(p.id)) sendMod("block", p.id, true); }); } })
       .on("presence", { event: "sync" }, () => { online = new Set(Object.keys(presCh.presenceState())); paintOnline(); if (call.role === "caller" && call.state === "ringing") callStat(online.has(call.peer) ? "Ringing..." : "Calling..."); if (typeof cxRenderRecent === "function") cxRenderRecent(); })
     .subscribe(async (s) => { if (s === "SUBSCRIBED") await presCh.track({ at: Date.now() }); });
   callCh = sb.channel("calls-" + meId())
@@ -9195,10 +9195,12 @@ html body #callUI#callUI[data-mode="in"]{top:auto!important;bottom:0!important;h
     if (file.size > 25e6) return toast("Keep it under 25 MB.");
     toast("Sending…");
     const blob = kind === "image" && file.type !== "image/gif" ? await compressImage(file, 1280, 0.8) : file;
+    const gone = mxPending(kind, kind === "audio" ? "" : URL.createObjectURL(blob));
     const path = `${meId()}/${Date.now()}.${(blob.type.split("/")[1] || "bin").split(";")[0]}`;
     const up = await sb.storage.from("squad-media").upload(path, blob, { contentType: blob.type });
-    if (up.error) return fail(up.error);
+    if (up.error) { gone(); return fail(up.error); }
     const r = await sb.from("squad_messages").insert({ channel_id: c.id, body: kind === "audio" ? "Voice message" : kind === "video" ? "Video" : "Photo", media_kind: kind, media_url: sb.storage.from("squad-media").getPublicUrl(path).data.publicUrl });
+    if (r.error) gone();
     r.error ? fail(r.error) : load();
   }
   async function record(c, input) {
@@ -9207,17 +9209,20 @@ html body #callUI#callUI[data-mode="in"]{top:auto!important;bottom:0!important;h
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { return toast("Allow the microphone to send voice notes."); }
     const chunks = []; rec = new MediaRecorder(stream);
     rec.ondataavailable = (e) => chunks.push(e.data);
+    let cancelled = false, closeUi = () => {};
     rec.onstop = () => {
+      closeUi();
       const type = (rec.mimeType || "audio/mp4").split(";")[0]; rec = null;
       stream.getTracks().forEach((t) => t.stop()); input.placeholder = "Message…";
-      if (ch === c && input.isConnected) sendMedia_(c, new Blob(chunks, { type }));
+      if (!cancelled && ch === c && input.isConnected) sendMedia_(c, new Blob(chunks, { type }));
     };
-    rec.start(); input.placeholder = "Recording… tap the mic to send";
+    rec.start(); closeUi = mxRecUI(input, () => { cancelled = true; rec && rec.stop(); });
   }
 
   async function load() {
     if (ch.kind && ch.kind !== "text") return;
-    const c = ch, r = await sb.from("squad_messages").select("*, profiles!squad_messages_user_id_fkey(username, avatar_url), squad_reactions(emoji, user_id)").eq("channel_id", c.id).order("id", { ascending: false }).limit(100);
+    const c = ch, lb = $("#sqPg .sq-body"); if (lb && !lb.children.length) lb.innerHTML = `<div class="mx-load"><i></i></div>`;
+    const r = await sb.from("squad_messages").select("*, profiles!squad_messages_user_id_fkey(username, avatar_url), squad_reactions(emoji, user_id)").eq("channel_id", c.id).order("id", { ascending: false }).limit(100);
     const box = $("#sqPg .sq-body");
     if (r.error) return fail(r.error);
     if (!box || c !== ch) return;
@@ -9884,7 +9889,7 @@ img[data-logo]{display:block;width:200px!important;max-width:70%;height:auto!imp
     const under = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2).find((n) => !n.closest("#sqDots,#sqMenu"));
     const free = !under || inbox.contains(under) || under.id === "app";
     b.style.visibility = free ? "" : "hidden";
-  }, 150);
+  }, 500);
   // dragging inside a squad must not pull you back to the inbox
   const sq = document.getElementById("sqPg");
   if (sq) ["touchstart", "touchmove", "touchend"].forEach((t) => sq.addEventListener(t, (e) => e.stopPropagation(), { passive: true }));
@@ -9923,10 +9928,26 @@ function mxPatch(box, html) {
     const text = [...bub.childNodes].filter((c) => c.nodeType === 3 || c.classList?.contains("mx-tag")).map((c) => c.textContent).join("").trim();
     const only = /\p{Extended_Pictographic}/u.test(text) && !text.replace(/[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}\uFE0F\u200D\s]/gu, "");
     n.classList.toggle("emo", only);
+    if (only) {
+      const count = [...new Intl.Segmenter().segment(text.replace(/\s/g, ""))].length;
+      n.style.setProperty("--emo", (count === 1 ? 72 : count <= 3 ? 58 : count <= 5 ? 46 : count <= 9 ? 36 : 30) + "px");
+    }
     bub.classList.toggle("bare", !bub.querySelector(".bq") && (only || !text && !!bub.querySelector(":scope > .sq-pic, :scope > video")));
   });
   next.forEach((n, i) => { if (box.children[i] !== n) box.insertBefore(n, box.children[i] || null); });
   while (box.children.length > next.length) box.lastElementChild.remove();
+  next.forEach((n) => {
+    const bub = n.querySelector(":scope > .bub"), head = n.querySelector(":scope > small");
+    const node = head && [...head.childNodes].find((c) => c.nodeType === 3 && c.nodeValue.includes("·"));
+    if (bub && node) {
+      const [name, when] = node.nodeValue.split("·");
+      node.nodeValue = name.trim();
+      const t = document.createElement("time"); t.textContent = (when || "").trim(); bub.append(t);
+    }
+    const q = bub && bub.querySelector(".bq[data-to]");
+    n.classList.toggle("tome", !!q && !n.classList.contains("me") && (box.parentElement.closest("#sqPg").msgs || []).some((m) => String(m.id) === q.dataset.to && m.user_id === meId()));
+    n.querySelectorAll(":scope > span > em").forEach((e) => { e.textContent = e.textContent.replace(/ 1$/, ""); });
+  });
 }
 (() => {
   const sq = document.getElementById("sqPg");
@@ -9935,11 +9956,11 @@ function mxPatch(box, html) {
   let el = null, x = 0, y = 0, dx = 0;
   // the "Replying to" bar above the message box
   setInterval(() => {
-    const form = sq.querySelector("form input")?.closest("form"); let bar = sq.querySelector(".mx-replybar");
+    const form = sq.querySelector("form textarea, form input:not([type=file]):not([type=hidden])")?.closest("form"); let bar = sq.querySelector(".mx-replybar");
     if (!sq.reply || !form) { if (bar) bar.remove(); return; }
     if (!bar) {
       bar = document.createElement("div"); bar.className = "mx-replybar ch-rctx"; bar.innerHTML = `<div><b>Replying to</b><span></span></div><button type="button" aria-label="Cancel reply">✕</button>`;
-      bar.querySelector("button").onclick = (e) => { e.stopPropagation(); sq.reply = null; form.querySelector("input").placeholder = "Message..."; bar.remove(); };
+      bar.querySelector("button").onclick = (e) => { e.stopPropagation(); sq.reply = null; form.querySelector("textarea, input:not([type=file])").placeholder = "Message..."; bar.remove(); };
       form.parentNode.insertBefore(bar, form);
     }
     const info = mxQuote(sq.reply); bar.querySelector("b").textContent = "Replying to " + info.who; bar.querySelector("span").textContent = info.text;
@@ -9948,15 +9969,19 @@ function mxPatch(box, html) {
   sq.addEventListener("touchmove", (e) => {
     if (!el) return;
     const mx = e.touches[0].clientX - x, my = e.touches[0].clientY - y;
-    if (!dx && Math.abs(my) > Math.abs(mx)) { el = null; return; }
-    dx = Math.max(0, Math.min(90, mx));
-    el.style.transition = "none"; el.style.transform = `translateX(${dx}px)`;
+    if (!dx) {
+      if (Math.abs(my) > 12 && Math.abs(my) > Math.abs(mx)) { el = null; return; }
+      if (mx < 8 || mx < Math.abs(my)) return;
+    }
+    if (e.cancelable) e.preventDefault();
+    dx = Math.max(0.1, mx);
+    el.style.transition = "none";
     el.style.transform = `translateX(${Math.min(dx * 0.7, 96)}px)`; el.classList.add("swiping"); el.style.setProperty("--sw", Math.min(dx / 70, 1));
-  }, { passive: true });
+  }, { passive: false });
   const drop = () => {
     if (!el) return;
     el.style.transition = "transform .18s"; el.style.transform = ""; el.classList.remove("swiping");
-    const m = (sq.msgs || []).find((v) => String(v.id) === el.dataset.msg), input = sq.querySelector("form input");
+    const m = (sq.msgs || []).find((v) => String(v.id) === el.dataset.msg), input = sq.querySelector("form textarea, form input:not([type=file]):not([type=hidden])");
     if (dx > 55 && m && input) { sq.reply = "#" + m.id + "|" + String(m.body).slice(0, 70); input.focus(); navigator.vibrate?.(10); }
     el = null;
   };
@@ -9964,10 +9989,15 @@ function mxPatch(box, html) {
 
   // emoji, GIFs and stickers
   const KEY = "amLfc4OgdmvV1OZ2gfk0x3t7igPfSYOG", seen = new Map();
+  try { JSON.parse(localStorage.getItem("mxGifs2") || "[]").forEach(([u, v, at]) => { if (Date.now() - at < 36e5) seen.set(u, v); }); } catch (e) {}
+  const keep = (u, data) => {
+    seen.set(u, data.map((g) => ({ images: { fixed_width: { url: g.images.fixed_width.webp || g.images.fixed_width.url }, fixed_width_small: { url: g.images.fixed_width_small.webp || g.images.fixed_width_small.url } } })));
+    try { localStorage.setItem("mxGifs2", JSON.stringify([...seen].slice(-10).map(([k, v]) => [k, v, Date.now()]))); } catch (e) {}
+  };
   const EMOJI = "😀 😂 🤣 😊 😍 😘 😎 🤩 🥳 😅 😉 🙃 🤔 🤨 😴 🥱 😭 😢 😡 🤯 😱 🥶 🤡 💀 👻 🙈 👍 👎 👏 🙌 🙏 🤝 ✌️ 🤞 💪 👀 ❤️ 💜 💙 💔 🔥 ✨ 💯 🎉 🎮 ⚽ 🚗 💸".split(" ");
   const TERMS = { Funny: "laughing hard reaction", Crying: "crying tears reaction", Sad: "very sad face", Lonely: "feeling lonely alone", Love: "in love hearts", Happy: "so happy excited", Angry: "angry mad reaction", Dance: "happy dance", Yes: "yes nod", No: "no shake head", Hello: "hello wave", Bye: "goodbye wave", Shocked: "shocked surprised face", Sleepy: "sleepy tired", Hug: "big hug", Kiss: "kiss", Anime: "anime reaction", Gaming: "gamer playing video games", Cars: "sports car drifting", Money: "money rain", Birthday: "happy birthday", "Thank you": "thank you", "Good night": "good night" };
   let saved = {}, emojiData = null;
-  try { saved = JSON.parse(localStorage.getItem("mxCatGif2")) || {}; } catch (e) {}
+  try { saved = JSON.parse(localStorage.getItem("mxCatGif3")) || {}; } catch (e) {}
   const waiting = {};
   const catGif = (n) => {
     const hit = saved[n];
@@ -9977,9 +10007,9 @@ function mxPatch(box, html) {
         const path = TERMS[n] ? "search?q=" + encodeURIComponent(TERMS[n]) + "&" : "trending?";
         const res = await fetch(`https://api.giphy.com/v1/gifs/${path}api_key=${KEY}&limit=1&rating=pg-13`);
         if (!res.ok) throw 0;
-        const url = (await res.json()).data[0].images.fixed_width.url;
-        saved[n] = { url, at: Date.now() }; new Image().src = url;
-        try { localStorage.setItem("mxCatGif2", JSON.stringify(saved)); } catch (e) {}
+        const im = (await res.json()).data[0].images.fixed_width_small, url = im.webp || im.url;
+        saved[n] = { url, at: Date.now() };
+        try { localStorage.setItem("mxCatGif3", JSON.stringify(saved)); } catch (e) {}
         return url;
       } catch (e) { delete waiting[n]; return ""; }
     })());
@@ -9988,14 +10018,14 @@ function mxPatch(box, html) {
   const warm = async () => {
     if (warmed || sq.classList.contains("hidden")) return;
     warmed = true;
-    fetch("https://cdn.jsdelivr.net/npm/emojibase-data@15.3.2/en/compact.json").then((r) => r.json()).then((d) => { emojiData = d; }).catch(() => {});
-    ["Trending", ...Object.keys(TERMS)].forEach((n) => catGif(n).then((u) => { if (u) new Image().src = u; }));
+    fetch("https://cdn.jsdelivr.net/npm/emojibase-data@15.3.2/en/compact.json").then((r) => r.json()).then((d) => { if (Array.isArray(d)) emojiData = d; }).catch(() => {});
+    ["Trending", ...Object.keys(TERMS)].forEach((n) => catGif(n));
     for (const kind of ["gifs", "stickers"]) {
       const url = `https://api.giphy.com/v1/${kind}/trending?api_key=${KEY}&limit=24&rating=pg-13&offset=0`;
+      if (seen.has(url)) continue;
       try {
         const res = await fetch(url); if (!res.ok) continue;
-        const data = (await res.json()).data; seen.set(url, data);
-        data.forEach((g) => { new Image().src = g.images.fixed_width_small.url; });
+        const data = (await res.json()).data; keep(url, data);
       } catch (e) {}
     }
   };
@@ -10003,7 +10033,7 @@ function mxPatch(box, html) {
 
   const build = (panel) => {
     panel.dataset.built = 1;
-    panel.innerHTML = `<nav><button type="button" data-mx="emoji">Emoji</button><button type="button" data-mx="gifs">GIFs</button><button type="button" data-mx="stickers">Stickers</button></nav><input type="search" placeholder="Search GIPHY"><div class="grid"></div><small>Powered by GIPHY</small>`;
+    panel.innerHTML = `<nav><button type="button" data-mx="emoji">Emoji</button><button type="button" data-mx="gifs">GIFs</button><button type="button" data-mx="stickers">Stickers</button></nav><input type="search" placeholder="Search GIPHY"><button type="button" data-mx="gifs" class="mx-back" hidden>← All categories</button><div class="grid"></div><small>Powered by GIPHY</small>`;
     const grid = panel.querySelector(".grid"), find = panel.querySelector("input");
     let tab = "emoji", timer = 0;
     const CATS = [["Trending","🤩"],["Funny","😂"],["Crying","😭"],["Sad","😔"],["Lonely","🥺"],["Love","🥰"],["Happy","😄"],["Angry","😡"],["Dance","🕺"],["Yes","👍"],["No","🙅"],["Hello","👋"],["Bye","✌️"],["Shocked","😱"],["Sleepy","😴"],["Hug","🤗"],["Kiss","😘"],["Anime","⚡"],["Gaming","🎮"],["Cars","🏎️"],["Money","💸"],["Birthday","🎂"],["Thank you","🙏"],["Good night","🌙"]];
@@ -10014,46 +10044,64 @@ function mxPatch(box, html) {
       st.busy = true;
       try {
         const url = `${st.url}&offset=${st.offset}`;
-        if (!seen.has(url)) { const res = await fetch(url); if (!res.ok) throw new Error(res.status); seen.set(url, (await res.json()).data); }
+        if (!seen.has(url)) { const res = await fetch(url); if (!res.ok) throw new Error(res.status); keep(url, (await res.json()).data); }
         if (st !== state) return;
         const data = seen.get(url);
         if (!st.offset) grid.innerHTML = data.length ? "" : "Nothing found";
+        if (!st.offset && st.url.includes("/stickers/")) grid.insertAdjacentHTML("afterbegin", `<button type="button" data-make class="mx-make">＋<small>Create</small></button>` + mxMine().map((u) => `<button type="button" data-u="${u}"><img src="${u}" alt=""></button>`).join(""));
         grid.insertAdjacentHTML("beforeend", thumbs(data));
         st.offset += 24; st.done = data.length < 24; st.busy = false;
-      } catch (e) { if (st === state) { st.busy = false; st.done = true; if (!st.offset) grid.textContent = "GIPHY isn't available right now. Try again later."; } }
+      } catch (e) { if (st === state) { st.busy = false; st.done = true; if (!st.offset) grid.innerHTML = `<p style="grid-column:1/-1;text-align:center;font-size:14px">${e.message === "429" ? "GIF limit reached for this hour." : "GIFs couldn't load."}<br>Error code: ${String(e.message).replace(/[<>&]/g, "").slice(0, 80)}</p>`; } }
     };
     const show = () => {
       const q = find.value.trim(), tiles = tab === "gifs" && !q && !cat;
       panel.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.mx === tab));
       panel.lastChild.hidden = tab === "emoji"; find.placeholder = tab === "emoji" ? "Search emoji" : "Search GIPHY";
-      grid.className = "grid " + (tiles ? "cats" : tab); grid.scrollTop = 0; state = null;
+      grid.className = "grid " + (tiles ? "cats" : tab); panel.querySelector(".mx-back").hidden = !(tab === "gifs" && (cat || q)); grid.scrollTop = 0; state = null;
       if (tab === "emoji") {
         const f = q.toLowerCase(), list = emojiData ? emojiData.filter((x) => x.group !== undefined && x.group !== 2 && (x.label + " " + (x.tags || []).join(" ")).toLowerCase().includes(f)).map((x) => x.unicode) : allEmoji();
-        grid.innerHTML = list.map((c) => `<button type="button" data-e="${c}">${c}</button>`).join("") || "Nothing found"; return;
+        let at = 0;
+        const next = () => { grid.insertAdjacentHTML("beforeend", list.slice(at, (at += 140)).map((c) => `<button type="button" data-e="${c}">${c}</button>`).join("")); };
+        grid.innerHTML = list.length ? "" : "Nothing found"; next();
+        grid.onscroll = () => { if (at < list.length && grid.scrollTop + grid.clientHeight > grid.scrollHeight - 200) next(); };
+        return;
       }
       if (tiles) { grid.innerHTML = CATS.map(([n, e], k) => `<button type="button" data-cat="${n}" style="--h:${(k * 37 + 210) % 360}"><b>${n}</b></button>`).join(""); grid.querySelectorAll("[data-cat]").forEach(async (t) => { const u = await catGif(t.dataset.cat); if (u && t.isConnected) { t.insertAdjacentHTML("afterbegin", `<img alt="">`); t.firstChild.src = u; } }); return; }
       const term = q || (cat === "Trending" ? "" : cat);
+      grid.onscroll = () => { if (grid.scrollTop + grid.clientHeight > grid.scrollHeight - 250) more(); };
       state = { offset: 0, url: `https://api.giphy.com/v1/${tab}/${term ? "search" : "trending"}?api_key=${KEY}&limit=24&rating=pg-13${term ? "&q=" + encodeURIComponent(term) : ""}` };
-      grid.textContent = "Loading…"; more();
+      grid.innerHTML = `<div class="mx-load" style="grid-column:1/-1"><i></i></div>`; more();
     };
-    grid.onscroll = () => { if (grid.scrollTop + grid.clientHeight > grid.scrollHeight - 250) more(); };
+    
+    panel.reset = () => { cat = ""; find.value = ""; show(); };
     find.oninput = () => { clearTimeout(timer); timer = setTimeout(show, 700); };
     find.onkeydown = (e) => { if (e.key === "Enter") e.preventDefault(); };
     panel.onclick = async (e) => {
       e.stopPropagation();
       const b = e.target.closest("button"); if (!b) return;
+      if (b.dataset.make !== undefined) return mxStudio(async (blob) => {
+        const gone = mxPending("image", URL.createObjectURL(blob)), path = `${meId()}/stk-${Date.now()}.png`;
+        const up = await sb.storage.from("squad-media").upload(path, blob, { contentType: "image/png" });
+        if (up.error) { gone(); return toast("Couldn't upload your sticker."); }
+        const url = sb.storage.from("squad-media").getPublicUrl(path).data.publicUrl + "?mxs=1";
+        try { localStorage.setItem("mxMine", JSON.stringify([url, ...mxMine()].slice(0, 40))); } catch (x) {}
+        const res = await sb.from("squad_messages").insert({ channel_id: window.mxCh, body: "Sticker", media_kind: "image", media_url: url });
+        if (res.error) { gone(); toast("Saved, but couldn't send it."); }
+        show();
+      });
       if (b.dataset.mx) { tab = b.dataset.mx; cat = ""; find.value = ""; return show(); }
       if (b.dataset.cat) { cat = b.dataset.cat; return show(); }
       if (b.dataset.e) { const input = sq.querySelector("form input"); if (input) input.value += b.dataset.e; return; }
       panel.classList.add("hidden");
-      const res = await sb.from("squad_messages").insert({ channel_id: window.mxCh, body: tab === "gifs" ? "GIF" : "Sticker", media_kind: "image", media_url: b.dataset.u, reply: sq.reply });
-      if (res.error) return toast("Couldn't send that. Try again.");
+      const gone = mxPending("gif", b.querySelector("img")?.src);
+      const res = await sb.from("squad_messages").insert({ channel_id: window.mxCh, body: tab === "gifs" ? "GIF" : "Sticker", media_kind: "image", media_url: b.dataset.u + (tab === "stickers" && !b.dataset.u.includes("mxs=1") ? "&mxs=1" : ""), reply: sq.reply });
+      if (res.error) { gone(); return toast("Couldn't send that. Try again."); }
       sq.reply = null; const input = sq.querySelector("form input"); if (input) input.placeholder = "Message...";
     };
     show();
   };
   sq.addEventListener("click", (e) => {
-    if (e.target.closest('[data-a="stick"]')) setTimeout(() => { const p = sq.querySelector(".sq-stick"); if (p && !p.dataset.built) build(p); }, 0);
+    if (e.target.closest('[data-a="stick"]')) setTimeout(() => { const p = sq.querySelector(".sq-stick"); if (!p) return; if (!p.dataset.built) build(p); else if (!p.classList.contains("hidden")) p.reset?.(); }, 0);
   });
 })();
 document.head.insertAdjacentHTML("beforeend", `<style>
@@ -10174,4 +10222,191 @@ document.head.insertAdjacentHTML("beforeend", "<style>" + "#sqPg [data-msg].swip
 #sqPg [data-msg].mx-found .bub{box-shadow:0 0 0 2px #fff,0 0 18px #8a5bff}
 .sq-stick .grid.cats button{padding:0!important}
 .sq-stick .cats b{position:absolute!important;inset:0;background:none!important;text-shadow:none!important;font-size:23px!important;font-weight:900;color:#4b3bff!important;-webkit-text-stroke:5px #fff;paint-order:stroke fill}
+</style>`);
+
+document.head.insertAdjacentHTML("beforeend", `<style>
+#sqPg .sq-body{overflow-x:hidden!important;touch-action:pan-y;overscroll-behavior-x:none}
+#sqPg .sq-body [data-msg],#sqPg .sq-body [data-msg] *{touch-action:pan-y}
+#sqPg [data-msg] .bub:has(>.sq-pic),#sqPg [data-msg].me .bub:has(>.sq-pic){background:none!important;border:0;padding:0}
+#sqPg .bub:has(>.sq-pic)>.bq{background:#14226b;border-left:3px solid #8a5bff;margin:0 0 6px;padding:7px 12px}
+</style>`);
+
+document.head.insertAdjacentHTML("beforeend", `<style>
+#sqPg [data-msg]:not(.bot)>span{margin:-9px 8px 0!important;position:relative!important;z-index:2}
+#sqPg [data-msg]>span em{padding:1px 8px!important;font-size:15px!important;background:#101c55!important;border:1.5px solid #4a63c0!important}
+#sqPg [data-msg]:has(>span>em){margin-bottom:8px!important}
+#sqPg article,#sqPg article button,#sqPg header button[data-a=new]{box-shadow:inset 0 0 14px #2b3bff44!important}
+#sqPg .bub{position:relative}
+#sqPg .bub time{display:block;margin-top:3px;font-size:10px;line-height:1.2;opacity:.7;text-align:left}
+#sqPg .bub:has(>.sq-pic)>time,#sqPg .bub:has(>video)>time{position:absolute;left:7px;bottom:7px;margin:0;opacity:1;padding:2px 7px;border-radius:9px;background:#0008;color:#fff}
+#sqPg .bub .sq-pic[src*="giphy"]{width:220px;border-radius:16px!important}
+#sqPg .bub .sq-pic[src*="mxs=1"]{width:140px;border-radius:0!important;margin-bottom:16px}
+#sqPg .bub:has(>.sq-pic[src*="mxs=1"])>time{bottom:0;left:0}
+.mx-tag{display:inline-block;padding:0 8px;border-radius:10px;border:1.5px solid #6fe3ff;background:#6fe3ff26;color:#fff}
+#sqPg [data-msg].tagged,#sqPg [data-msg].tome{border:0!important;box-shadow:none!important}
+#sqPg [data-msg].tagged .bub,#sqPg [data-msg].tome .bub{border:1.5px solid #ff3df0!important;box-shadow:-5px 0 0 #ff3df0,0 0 16px #ff3df066!important}
+#sqPg [data-msg].tagged::before,#sqPg [data-msg].tome::before{content:"⚡ TAGGED YOU";display:table;margin:0 0 4px;padding:2px 10px;border-radius:20px 20px 20px 4px;font:800 11px system-ui;letter-spacing:1px;color:#fff;background:linear-gradient(90deg,#ff2d75,#8a3dff);transform:none}
+#sqPg [data-msg].tome::before{content:"↩ REPLIED TO YOU";background:linear-gradient(90deg,#12a8ff,#8a3dff)}
+#sqPg [data-msg].swiping::before{display:block;margin:-16px 0 0;transform:none}
+#arcPg{background:linear-gradient(165deg,#0a1a63 0%,#05073a 45%,#1d0a4d 100%)!important}
+#arcPg .arc-head>button:last-child:not(#arcBack){visibility:hidden}
+</style>`);
+// the squad banner plays quietly, without video controls
+new MutationObserver(() => document.querySelectorAll("#sqPg video:not(.bub video):not(.mx-grid video)").forEach((v) => {
+  if (!v.controls || v.closest("[data-msg]")) return;
+  v.controls = false; v.muted = true; v.loop = true; v.playsInline = true; v.play().catch(() => {});
+})).observe(document.getElementById("sqPg") || document.body, { childList: true, subtree: true });
+// a tagged name always stays on one line
+document.head.insertAdjacentHTML("beforeend", `<style>
+#sqPg [data-msg] .bub{display:block;width:fit-content;width:-webkit-fit-content;overflow-wrap:break-word;word-break:normal}
+#sqPg [data-msg].me .bub{margin-left:auto}
+#sqPg [data-msg] .mx-tag{white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;box-sizing:border-box;font-size:.95em}
+</style>`);
+
+function mxPending(kind, src) {
+  const box = document.querySelector("#sqPg .sq-body"); if (!box) return () => {};
+  const n = document.createElement("div"); n.className = "mx-pending " + kind;
+  if (src) { const m = document.createElement(kind === "video" ? "video" : "img"); m.src = src; n.appendChild(m); }
+  n.appendChild(document.createElement("i")); box.appendChild(n); n.scrollIntoView({ block: "end" });
+  setTimeout(() => n.remove(), 45000);
+  return () => n.remove();
+}
+function mxRecUI(input, cancel) {
+  const form = input.closest("form"), bar = document.createElement("div");
+  bar.className = "ch-rec"; bar.innerHTML = `<i class="rd"></i><span>0:00</span><button type="button" aria-label="Cancel">&times;</button>`;
+  bar.lastChild.onclick = (e) => { e.stopPropagation(); cancel(); };
+  form.insertBefore(bar, input); form.classList.add("mx-recording");
+  const t0 = Date.now(), timer = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); bar.children[1].textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }, 250);
+  return () => { clearInterval(timer); bar.remove(); form.classList.remove("mx-recording"); };
+}
+// the "tagged you" label goes away once you've seen the message
+(() => {
+  let read;
+  try { read = new Set(JSON.parse(localStorage.getItem("mxReadTags")) || []); } catch (e) { read = new Set(); }
+  const eye = new IntersectionObserver((list) => list.forEach((x) => {
+    const n = x.target;
+    clearTimeout(n.__t);
+    if (x.isIntersecting) n.__t = setTimeout(() => {
+      read.add(n.dataset.msg); n.classList.add("tag-seen"); eye.unobserve(n);
+      try { localStorage.setItem("mxReadTags", JSON.stringify([...read].slice(-300))); } catch (e) {}
+    }, 2500);
+  }), { threshold: 0.6 });
+  const sq = document.getElementById("sqPg");
+  if (sq) new MutationObserver(() => sq.querySelectorAll("[data-msg].tagged:not(.tag-seen), [data-msg].tome:not(.tag-seen)").forEach((n) => (read.has(n.dataset.msg) ? n.classList.add("tag-seen") : eye.observe(n)))).observe(sq, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+})();
+document.head.insertAdjacentHTML("beforeend", `<style>
+#sqPg [data-msg].tag-seen:not(.swiping)::before{display:none!important}
+#sqPg [data-msg].emo,#sqPg [data-msg].emo .bub{font-size:var(--emo,72px)!important;line-height:1.2}
+#sqPg .mx-pending{position:relative;align-self:flex-end;min-width:150px;min-height:90px;margin-right:50px;border-radius:16px;overflow:hidden;flex:none;background:#1d2d80}
+#sqPg .mx-pending :is(img,video){display:block;max-width:220px;opacity:.45}
+#sqPg .mx-pending.audio{min-height:52px}
+#sqPg .mx-pending i{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;border:4px solid #ffffff55;border-top-color:#fff;animation:mxSpin .7s linear infinite}
+@keyframes mxSpin{to{transform:rotate(360deg)}}
+#sqPg form .ch-rec{display:flex}
+#sqPg form.mx-recording :is(textarea,input:not([type=file]),[data-a=stick],[data-a=file]){display:none!important}
+#sqPg form.mx-recording>button:last-of-type{background:linear-gradient(135deg,#2a5bff,#ff3d7f)!important;border-radius:50%}
+.sq-stick .mx-back{flex:none;align-self:flex-start;padding:6px 14px;border-radius:20px;background:linear-gradient(100deg,#1f5bff,#9a2bff)}
+.sq-stick .grid.cats button{border:2px solid #7a6bff!important;border-radius:20px}
+.sq-stick .cats b{-webkit-text-stroke:0!important;color:#fff!important;font-size:21px!important;background:linear-gradient(160deg,#123bff88,#8a14ff99)!important;text-shadow:0 2px 8px #10004a!important}
+</style>`);
+
+
+function mxMine() { try { return JSON.parse(localStorage.getItem("mxMine")) || []; } catch (e) { return []; } }
+// sticker studio: photo, background cut, eraser, shape, outline, text
+function mxStudio(done) {
+  const w = document.createElement("div"); w.className = "mx-studio";
+  w.innerHTML = `<header><button type="button" data-s="x">✕</button><b>STICKER STUDIO</b><button type="button" data-s="ok" class="go2">Send</button></header>
+    <canvas width="512" height="512"></canvas>
+    <label class="pick">Choose a photo<input type="file" accept="image/*" hidden></label>
+    <nav><button type="button" data-m="move" class="on">Move</button><button type="button" data-m="erase">Eraser</button><button type="button" data-s="shape">Shape</button><button type="button" data-s="line">Outline</button><button type="button" data-s="undo">Reset</button></nav>
+    <label>Cut background<input type="range" data-r="cut" min="0" max="120" value="0"></label>
+    <label>Size<input type="range" data-r="zoom" min="30" max="250" value="100"></label>
+    <input type="text" maxlength="24" placeholder="Add text">`;
+  document.body.appendChild(w);
+  const cv = w.querySelector("canvas"), g = cv.getContext("2d"), text = w.querySelector("input[type=text]");
+  const src = document.createElement("canvas"), art = document.createElement("canvas");
+  let img = null, mode = "move", shape = 0, line = 1, zoom = 1, ox = 0, oy = 0, last = null, cut = 0;
+  const reset = () => { if (!img) return; const k = 512 / Math.max(img.width, img.height); src.width = art.width = img.width * k; src.height = art.height = img.height * k; src.getContext("2d").drawImage(img, 0, 0, src.width, src.height); recut(); };
+  const recut = () => {
+    if (!img) return;
+    const W = src.width, H = src.height, d = src.getContext("2d").getImageData(0, 0, W, H), px = d.data;
+    if (cut) {
+      const seen = new Uint8Array(W * H), stack = [], base = [px[0], px[1], px[2]];
+      for (let x = 0; x < W; x++) stack.push(x, (H - 1) * W + x);
+      for (let y = 0; y < H; y++) stack.push(y * W, y * W + W - 1);
+      while (stack.length) {
+        const i = stack.pop(); if (seen[i]) continue; seen[i] = 1;
+        const j = i * 4; if (Math.hypot(px[j] - base[0], px[j + 1] - base[1], px[j + 2] - base[2]) > cut) continue;
+        px[j + 3] = 0;
+        if (i % W) stack.push(i - 1); if (i % W < W - 1) stack.push(i + 1); if (i >= W) stack.push(i - W); if (i < W * (H - 1)) stack.push(i + W);
+      }
+    }
+    art.getContext("2d").putImageData(d, 0, 0); paint();
+  };
+  const box = () => ({ x: 256 - (art.width * zoom) / 2 + ox, y: 256 - (art.height * zoom) / 2 + oy, w: art.width * zoom, h: art.height * zoom });
+  const paint = () => {
+    g.clearRect(0, 0, 512, 512); g.save();
+    if (shape) { g.beginPath(); if (shape === 1) g.arc(256, 256, 240, 0, 7); else { const R_ = 90; g.moveTo(16 + R_, 16); g.arcTo(496, 16, 496, 496, R_); g.arcTo(496, 496, 16, 496, R_); g.arcTo(16, 496, 16, 16, R_); g.arcTo(16, 16, 496, 16, R_); } g.clip(); }
+    if (img) {
+      const b = box();
+      if (line) {
+        const sil = document.createElement("canvas"); sil.width = sil.height = 512; const c = sil.getContext("2d");
+        c.drawImage(art, b.x, b.y, b.w, b.h); c.globalCompositeOperation = "source-in"; c.fillStyle = ["", "#fff", "#111", "#8a3dff"][line]; c.fillRect(0, 0, 512, 512);
+        for (let a = 0; a < 16; a++) g.drawImage(sil, Math.cos((a * Math.PI) / 8) * 9, Math.sin((a * Math.PI) / 8) * 9);
+      }
+      g.drawImage(art, b.x, b.y, b.w, b.h);
+    }
+    g.restore();
+    if (text.value) { g.font = "900 56px system-ui"; g.textAlign = "center"; g.lineJoin = "round"; g.lineWidth = 12; g.strokeStyle = "#111"; g.fillStyle = "#fff"; g.strokeText(text.value, 256, 478, 490); g.fillText(text.value, 256, 478, 490); }
+  };
+  w.querySelector("input[type=file]").onchange = (e) => { const f = e.target.files[0]; if (!f) return; const i = new Image(); i.onload = () => { img = i; reset(); }; i.src = URL.createObjectURL(f); };
+  text.oninput = paint;
+  w.oninput = (e) => { const k = e.target.dataset.r; if (k === "zoom") { zoom = e.target.value / 100; paint(); } };
+  w.onchange = (e) => { if (e.target.dataset.r === "cut") { cut = +e.target.value; recut(); } };
+  const at = (e) => { const r = cv.getBoundingClientRect(); return { x: ((e.clientX - r.left) * 512) / r.width, y: ((e.clientY - r.top) * 512) / r.height }; };
+  cv.onpointerdown = (e) => { cv.setPointerCapture(e.pointerId); last = at(e); };
+  cv.onpointerup = cv.onpointercancel = () => (last = null);
+  cv.onpointermove = (e) => {
+    if (!last || !img) return;
+    const p = at(e);
+    if (mode === "move") { ox += p.x - last.x; oy += p.y - last.y; }
+    else { const b = box(), c = art.getContext("2d"); c.save(); c.globalCompositeOperation = "destination-out"; c.beginPath(); c.arc((p.x - b.x) / zoom, (p.y - b.y) / zoom, 22 / zoom, 0, 7); c.fill(); c.restore(); }
+    last = p; paint();
+  };
+  w.onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.m) { mode = b.dataset.m; w.querySelectorAll("[data-m]").forEach((x) => x.classList.toggle("on", x === b)); }
+    if (b.dataset.s === "x") w.remove();
+    if (b.dataset.s === "shape") { shape = (shape + 1) % 3; paint(); }
+    if (b.dataset.s === "line") { line = (line + 1) % 4; paint(); }
+    if (b.dataset.s === "undo") reset();
+    if (b.dataset.s === "ok") { if (!img && !text.value) return toast("Add a photo or some text first."); cv.toBlob((blob) => { w.remove(); done(blob); }, "image/png"); }
+  };
+}
+document.head.insertAdjacentHTML("beforeend", `<style>
+.sq-stick .grid{width:100%!important;align-self:stretch!important;box-sizing:border-box}
+#sqPg [data-msg]:not(.bot)>span{left:auto!important;right:auto!important;top:auto!important;bottom:auto!important}
+#sqPg .sq-body>div.mx-pending{align-self:flex-end!important;margin-left:auto!important;margin-right:50px!important}
+#sqPg .mx-load{flex:1;min-height:140px;width:100%;box-sizing:border-box;display:grid;place-items:center;border-radius:24px;border:1.5px solid #3b3bff;background:#0b155066!important}
+#sqPg .mx-load i{width:38px;height:38px;border-radius:50%;border:4px solid #ffffff33;border-top-color:#8a5bff;animation:mxSpin .7s linear infinite}
+.sq-stick .mx-make{display:flex;flex-direction:column;align-items:center;justify-content:center;border:2px dashed #8a6bff!important;border-radius:18px;font-size:34px}
+.sq-stick .mx-make small{opacity:1;font-size:13px}
+.mx-studio{position:fixed;inset:0;height:100lvh;z-index:100001;overflow-y:auto;display:flex;flex-direction:column;align-items:center;gap:12px;padding:calc(env(safe-area-inset-top,0px) + 14px) 16px 60px;box-sizing:border-box;background:linear-gradient(165deg,#0a1a63,#05073a 45%,#1d0a4d);color:#fff;font:15px system-ui}
+.mx-studio>*{flex:none;width:100%;max-width:420px}
+.mx-studio header{display:flex;justify-content:space-between;align-items:center}
+.mx-studio button,.mx-studio .pick,.mx-studio input[type=text]{font:inherit;color:#fff;border:1.5px solid #4b3bff;border-radius:16px;background:#14226b;padding:10px 14px;box-sizing:border-box;text-align:center}
+.mx-studio input[type=text]{font-size:16px}
+.mx-studio .go2,.mx-studio button.on,.mx-studio .pick{background:linear-gradient(100deg,#1f5bff,#9a2bff)}
+.mx-studio canvas{aspect-ratio:1;height:auto;max-width:340px;touch-action:none;border-radius:22px;border:1.5px solid #4b3bff;background:repeating-conic-gradient(#1b2466 0 25%,#11184a 0 50%) 0 0/28px 28px}
+.mx-studio nav{display:flex;gap:6px}.mx-studio nav button{flex:1;padding:10px 0}
+.mx-studio label:not(.pick){display:flex;align-items:center;gap:12px}.mx-studio input[type=range]{flex:1;accent-color:#8a3dff}
+</style>`);
+
+document.head.insertAdjacentHTML("beforeend", `<style>
+.sq-stick .grid button{content-visibility:auto;contain-intrinsic-size:40px}
+.sq-stick .grid:not(.emoji) button{contain-intrinsic-size:96px}
+#sqPg article,#sqPg article button,#sqPg header button,#sqPg article img{box-shadow:none!important}
+#sqPg button,.sq-stick button,.mx-studio button{touch-action:manipulation}
+#sqPg button:active{transform:scale(.95);opacity:.85}
+#sqPg .sq-body{-webkit-overflow-scrolling:touch}
 </style>`);
